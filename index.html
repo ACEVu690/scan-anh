@@ -15,6 +15,10 @@
 <!-- Màn hình 1: danh sách trang -->
 <section id="screen-home" class="screen active">
   <header><h1>Scan Ảnh</h1><span id="status" class="status">Đang tải bộ xử lý ảnh…</span></header>
+  <div class="toolbar">
+    <label class="chk"><input id="quick" type="checkbox"> Scan nhanh (tự động hết)</label>
+    <label class="mini">Nhập ảnh nguyên bản<input id="in-raw" type="file" accept="image/*" multiple hidden></label>
+  </div>
   <main>
     <div id="empty" class="empty">Chưa có trang nào.<br>Bấm "Chụp ảnh" hoặc "Chọn ảnh" để bắt đầu.</div>
     <div id="pages" class="pages"></div>
@@ -39,7 +43,7 @@
       <svg id="edit-svg"></svg>
     </div>
   </main>
-  <p class="hint">Kéo 4 chấm tròn cho khớp 4 góc tờ giấy.</p>
+  <p class="hint"><span id="edit-msg"></span> Kéo 4 chấm tròn cho khớp 4 góc tờ giấy.</p>
   <footer>
     <button id="edit-auto" class="btn">Tự nhận lại</button>
     <button id="edit-full" class="btn">Cả ảnh</button>

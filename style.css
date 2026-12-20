@@ -29,3 +29,8 @@ footer{display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bo
 .chips button.on{background:#2563eb;border-color:#2563eb}
 .busy{position:fixed;inset:0;background:#000a;display:flex;align-items:center;justify-content:center;font-size:18px;z-index:9}
 .busy[hidden]{display:none}
+.toolbar{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 14px;background:#111827;border-bottom:1px solid #1f2937;font-size:14px}
+.chk{display:flex;gap:6px;align-items:center}
+.mini{color:#93c5fd;cursor:pointer}
+.page img{cursor:pointer}
+.page .acts button:disabled{opacity:.3}

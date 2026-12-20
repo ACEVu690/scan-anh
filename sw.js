@@ -1,6 +1,6 @@
 // Service worker: lưu sẵn các file của app để dùng khi không có mạng.
 // Khi sửa app, đổi số VERSION để điện thoại tải bản mới.
-const VERSION = "scan-anh-v1";
+const VERSION = "scan-anh-v2";
 const FILES = [
   "./", "index.html", "style.css", "app.js", "manifest.webmanifest",
   "lib/opencv.js", "lib/jspdf.umd.min.js",

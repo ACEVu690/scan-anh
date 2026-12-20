@@ -15,6 +15,7 @@ const state = {
   result: null,     // canvas sau khi làm rõ
   pages: [],        // [{canvas, thumb}]
   queue: [],        // ảnh chờ xử lý (khi chọn nhiều ảnh)
+  rot: 0, editIndex: -1,
 };
 
 /* ---------- Tiện ích giao diện ---------- */
@@ -22,7 +23,7 @@ function show(name) {
   document.querySelectorAll(".screen").forEach((s) => s.classList.remove("active"));
   $("screen-" + name).classList.add("active");
 }
-function busy(on) { $("busy").hidden = !on; }
+function busy(on, text) { $("busy").hidden = !on; $("busy").textContent = text || "Đang xử lý…"; }
 const tick = () => new Promise((r) => setTimeout(r, 30)); // cho trình duyệt kịp vẽ "Đang xử lý"
 
 /* ---------- OpenCV ---------- */
@@ -235,15 +236,45 @@ function drawEditor() {
   update();
 }
 
-async function startEdit(canvas) {
-  state.src = canvas;
+/* ---------- Tiện ích ảnh <-> Blob (Blob = file ảnh JPEG nén, nhẹ RAM hơn canvas nhiều) ---------- */
+const toBlob = (c, q = 0.9) => new Promise((r) => c.toBlob(r, "image/jpeg", q));
+async function blobToCanvas(blob) {
+  const bmp = await createImageBitmap(blob);
+  const c = document.createElement("canvas");
+  c.width = bmp.width; c.height = bmp.height;
+  c.getContext("2d").drawImage(bmp, 0, 0);
+  bmp.close && bmp.close();
+  return c;
+}
+function rotN(c, n) { for (let i = 0; i < (n % 4); i++) c = rotate90(c); return c; }
+const fullCorners = (c) => [{ x: 0, y: 0 }, { x: c.width, y: 0 }, { x: c.width, y: c.height }, { x: 0, y: c.height }];
+
+/* Biến ảnh gốc thành trang hoàn chỉnh: nắn phối cảnh -> làm rõ -> xoay */
+function render(srcCanvas, corners, filter, rot) {
+  const w = warp(srcCanvas, corners);
+  return rotN(applyFilter(w, filter), rot);
+}
+async function makePage(srcCanvas, corners, filter, rot) {
+  const result = render(srcCanvas, corners, filter, rot);
+  return {
+    orig: await toBlob(srcCanvas, 0.92), corners, filter, rot,
+    blob: await toBlob(result, 0.88), thumb: makeThumb(result),
+  };
+}
+
+/* ---------- Màn hình chỉnh 4 góc ---------- */
+// state.editIndex: -1 = trang mới, >=0 = đang sửa lại trang đã có
+async function startEdit(canvas, corners, rot) {
+  state.src = canvas; state.rot = rot || 0;
   show("edit"); busy(true); await tick();
   try {
-    const r = detectCorners(canvas);
-    state.corners = r.corners;
-    $("status").textContent = r.found ? "Đã nhận 4 mép" : "Không nhận được mép, hãy kéo 4 góc";
+    if (corners) { state.corners = corners.map((p) => ({ ...p })); $("edit-msg").textContent = ""; }
+    else {
+      const r = detectCorners(canvas);
+      state.corners = r.corners;
+      $("edit-msg").textContent = r.found ? "Đã nhận 4 mép." : "Không nhận được mép.";
+    }
     drawEditor();
-    $("edit-svg").dataset.found = r.found;
   } finally { busy(false); }
 }
 
@@ -254,45 +285,73 @@ async function startFilter() {
   finally { busy(false); }
 }
 function showFilter() {
-  state.result = applyFilter(state.warped, state.filter);
+  state.result = rotN(applyFilter(state.warped, state.filter), state.rot);
   const out = $("filter-canvas");
   out.width = state.result.width; out.height = state.result.height;
   out.getContext("2d").drawImage(state.result, 0, 0);
   document.querySelectorAll("#chips button").forEach((b) => b.classList.toggle("on", b.dataset.f === state.filter));
 }
 
-/* ---------- Danh sách trang & PDF ---------- */
-function renderPages() {
-  const box = $("pages"); box.innerHTML = "";
-  state.pages.forEach((p, i) => {
-    const d = document.createElement("div"); d.className = "page";
-    d.innerHTML = `<img alt=""><span class="num">${i + 1}</span><div class="acts"><button data-a="rot">Xoay</button><button data-a="del">Xoá</button></div>`;
-    d.querySelector("img").src = p.thumb;
-    d.querySelector('[data-a="del"]').onclick = () => { state.pages.splice(i, 1); renderPages(); };
-    d.querySelector('[data-a="rot"]').onclick = () => { p.canvas = rotate90(p.canvas); p.thumb = makeThumb(p.canvas); renderPages(); };
-    box.appendChild(d);
-  });
-  $("empty").hidden = state.pages.length > 0;
-  $("btn-pdf").disabled = state.pages.length === 0;
-}
+/* ---------- Danh sách trang ---------- */
 function makeThumb(c) {
   const k = 360 / Math.max(c.width, c.height), t = document.createElement("canvas");
   t.width = Math.round(c.width * k); t.height = Math.round(c.height * k);
   t.getContext("2d").drawImage(c, 0, 0, t.width, t.height);
   return t.toDataURL("image/jpeg", 0.8);
 }
+function renderPages() {
+  const box = $("pages"); box.innerHTML = "";
+  const n = state.pages.length;
+  state.pages.forEach((p, i) => {
+    const d = document.createElement("div"); d.className = "page";
+    d.innerHTML = `<img alt="Sửa trang ${i + 1}"><span class="num">${i + 1}</span>
+      <div class="acts"><button data-a="left" ${i === 0 ? "disabled" : ""}>◀</button><button data-a="right" ${i === n - 1 ? "disabled" : ""}>▶</button><button data-a="rot">⟳</button><button data-a="del">Xoá</button></div>`;
+    d.querySelector("img").src = p.thumb;
+    d.querySelector("img").onclick = () => editPage(i);
+    d.querySelector('[data-a="del"]').onclick = () => { state.pages.splice(i, 1); renderPages(); };
+    d.querySelector('[data-a="left"]').onclick = () => { swapPages(i, i - 1); };
+    d.querySelector('[data-a="right"]').onclick = () => { swapPages(i, i + 1); };
+    d.querySelector('[data-a="rot"]').onclick = async () => {
+      busy(true); await tick();
+      try {
+        const c = rotate90(await blobToCanvas(p.blob));
+        p.rot = (p.rot + 1) % 4; p.blob = await toBlob(c, 0.88); p.thumb = makeThumb(c); renderPages();
+      } finally { busy(false); }
+    };
+    box.appendChild(d);
+  });
+  $("empty").hidden = n > 0;
+  $("btn-pdf").disabled = n === 0;
+}
+function swapPages(a, b) {
+  [state.pages[a], state.pages[b]] = [state.pages[b], state.pages[a]]; renderPages();
+}
+async function editPage(i) {
+  if (!state.cvReady) return;
+  const p = state.pages[i];
+  busy(true); await tick();
+  try {
+    const orig = await blobToCanvas(p.orig);
+    state.editIndex = i; state.filter = p.filter;
+    await startEdit(orig, p.corners, p.rot);
+  } catch (e) { busy(false); alert("Không mở được trang này."); }
+}
 
+/* ---------- Xuất PDF ---------- */
+const blobToDataUrl = (b) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(b); });
 async function exportPdf() {
   busy(true); await tick();
   try {
     const { jsPDF } = window.jspdf;
     let doc = null;
     for (const p of state.pages) {
-      const c = p.canvas, wmm = 210, hmm = (210 * c.height) / c.width; // khổ rộng 210mm (A4), cao theo tỉ lệ ảnh
+      const c = await createImageBitmap(p.blob);
+      const wmm = 210, hmm = (210 * c.height) / c.width; // khổ rộng 210mm (A4), cao theo tỉ lệ ảnh
+      c.close && c.close();
       const o = wmm > hmm ? "l" : "p";
       if (!doc) doc = new jsPDF({ orientation: o, unit: "mm", format: [wmm, hmm] });
       else doc.addPage([wmm, hmm], o);
-      doc.addImage(c.toDataURL("image/jpeg", 0.88), "JPEG", 0, 0, wmm, hmm, undefined, "FAST");
+      doc.addImage(await blobToDataUrl(p.blob), "JPEG", 0, 0, wmm, hmm, undefined, "FAST");
     }
     const blob = doc.output("blob");
     const name = "scan-" + new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "") + ".pdf";
@@ -307,31 +366,44 @@ async function exportPdf() {
 }
 
 /* ---------- Hàng đợi ảnh ---------- */
-async function nextInQueue() {
-  const f = state.queue.shift();
-  if (!f) { show("home"); renderPages(); return; }
-  if (!state.cvReady) { alert("Bộ xử lý ảnh chưa tải xong, đợi vài giây rồi thử lại."); state.queue = []; return; }
-  try { await startEdit(await loadImage(f)); }
-  catch (e) { alert("Không đọc được ảnh này."); busy(false); nextInQueue(); }
-}
-function onFiles(e) {
-  state.queue = [...e.target.files]; e.target.value = "";
+// mode: "manual" (qua màn chỉnh góc), "quick" (tự động hết), "raw" (giữ nguyên ảnh, không cắt/làm rõ)
+async function runQueue(files, mode) {
+  if (!state.cvReady) { alert("Bộ xử lý ảnh chưa tải xong, đợi vài giây rồi thử lại."); return; }
+  state.queue = files.map((f) => ({ f, mode })); state.editIndex = -1;
   nextInQueue();
+}
+async function nextInQueue() {
+  const item = state.queue.shift();
+  if (!item) { show("home"); renderPages(); return; }
+  try {
+    const canvas = await loadImage(item.f);
+    if (item.mode === "manual") { state.editIndex = -1; await startEdit(canvas); return; }
+    busy(true, `Đang xử lý ảnh còn lại: ${state.queue.length + 1}`); await tick();
+    const corners = item.mode === "quick" ? detectCorners(canvas).corners : fullCorners(canvas);
+    state.pages.push(await makePage(canvas, corners, item.mode === "quick" ? state.filter : "original", 0));
+    busy(false); nextInQueue();
+  } catch (e) { busy(false); alert("Không đọc được một ảnh, đã bỏ qua."); nextInQueue(); }
+}
+function onFiles(mode) {
+  return (e) => {
+    const files = [...e.target.files]; e.target.value = "";
+    runQueue(files, mode === "camera" ? ($("quick").checked ? "quick" : "manual") : mode === "gallery" ? ($("quick").checked ? "quick" : "manual") : "raw");
+  };
 }
 
 /* ---------- Gắn sự kiện ---------- */
-$("in-camera").addEventListener("change", onFiles);
-$("in-gallery").addEventListener("change", onFiles);
+$("in-camera").addEventListener("change", onFiles("camera"));
+$("in-gallery").addEventListener("change", onFiles("gallery"));
+$("in-raw").addEventListener("change", onFiles("raw"));
+$("quick").checked = localStorage.getItem("quick") === "1";
+$("quick").addEventListener("change", () => localStorage.setItem("quick", $("quick").checked ? "1" : "0"));
 $("btn-pdf").addEventListener("click", exportPdf);
 $("edit-back").addEventListener("click", () => { state.queue = []; show("home"); });
 $("edit-auto").addEventListener("click", async () => {
   busy(true); await tick();
   try { const r = detectCorners(state.src); state.corners = r.corners; drawEditor(); } finally { busy(false); }
 });
-$("edit-full").addEventListener("click", () => {
-  const { width: W, height: H } = state.src;
-  state.corners = [{ x: 0, y: 0 }, { x: W, y: 0 }, { x: W, y: H }, { x: 0, y: H }]; drawEditor();
-});
+$("edit-full").addEventListener("click", () => { state.corners = fullCorners(state.src); drawEditor(); });
 $("edit-next").addEventListener("click", startFilter);
 $("filter-back").addEventListener("click", () => show("edit"));
 $("chips").addEventListener("click", async (e) => {
@@ -339,10 +411,18 @@ $("chips").addEventListener("click", async (e) => {
   state.filter = f; busy(true); await tick(); try { showFilter(); } finally { busy(false); }
 });
 $("filter-rotate").addEventListener("click", async () => {
-  state.warped = rotate90(state.warped); busy(true); await tick(); try { showFilter(); } finally { busy(false); }
+  state.rot = (state.rot + 1) % 4; busy(true); await tick(); try { showFilter(); } finally { busy(false); }
 });
-$("filter-done").addEventListener("click", () => {
-  state.pages.push({ canvas: state.result, thumb: makeThumb(state.result) });
+$("filter-done").addEventListener("click", async () => {
+  busy(true); await tick();
+  try {
+    const page = {
+      orig: await toBlob(state.src, 0.92), corners: state.corners.map((p) => ({ ...p })), filter: state.filter, rot: state.rot,
+      blob: await toBlob(state.result, 0.88), thumb: makeThumb(state.result),
+    };
+    if (state.editIndex >= 0) state.pages[state.editIndex] = page; else state.pages.push(page);
+    state.editIndex = -1;
+  } finally { busy(false); }
   nextInQueue();
 });
 
@@ -350,4 +430,4 @@ $("filter-done").addEventListener("click", () => {
 renderPages();
 waitForCv();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
-window.ScanCore = { detectCorners, warp, applyFilter, state }; // dùng khi kiểm thử
+window.ScanCore = { detectCorners, warp, applyFilter, render, state }; // dùng khi kiểm thử
