@@ -1,0 +1,31 @@
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#111827;color:#f3f4f6;font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.screen{display:none;flex-direction:column;height:100dvh;padding-top:env(safe-area-inset-top)}
+.screen.active{display:flex}
+header{display:flex;align-items:center;gap:12px;padding:10px 14px;background:#1f2937}
+h1,h2{margin:0;font-size:18px}
+.status{margin-left:auto;font-size:12px;color:#9ca3af}
+main{flex:1;overflow:auto;padding:12px}
+main.stage{display:flex;align-items:center;justify-content:center;overflow:hidden;padding:8px}
+footer{display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:#1f2937}
+.btn{flex:1;text-align:center;padding:12px 8px;border:0;border-radius:10px;background:#374151;color:#fff;font-size:15px;cursor:pointer}
+.btn.primary{background:#2563eb}
+.btn:disabled{opacity:.4}
+.link{background:none;border:0;color:#93c5fd;font-size:16px;cursor:pointer;padding:4px}
+.empty{color:#9ca3af;text-align:center;margin-top:30vh}
+.pages{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
+.page{position:relative;background:#374151;border-radius:8px;overflow:hidden}
+.page img{display:block;width:100%;aspect-ratio:3/4;object-fit:contain;background:#fff}
+.page .num{position:absolute;left:6px;top:6px;background:#000a;border-radius:10px;padding:0 8px;font-size:12px}
+.page .acts{display:flex}
+.page .acts button{flex:1;border:0;background:#4b5563;color:#fff;padding:8px;cursor:pointer}
+.wrap{position:relative;max-width:100%;max-height:100%;line-height:0}
+#edit-canvas{display:block;max-width:100%;max-height:calc(100dvh - 190px);background:#000}
+#edit-svg{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#filter-canvas{max-width:100%;max-height:100%;background:#fff;box-shadow:0 0 0 1px #4b5563}
+.hint{margin:0;padding:6px 14px;text-align:center;color:#9ca3af;font-size:13px}
+.chips{display:flex;gap:8px;padding:8px 12px;overflow-x:auto}
+.chips button{flex:none;border:1px solid #4b5563;background:none;color:#e5e7eb;padding:8px 14px;border-radius:20px;font-size:15px}
+.chips button.on{background:#2563eb;border-color:#2563eb}
+.busy{position:fixed;inset:0;background:#000a;display:flex;align-items:center;justify-content:center;font-size:18px;z-index:9}
+.busy[hidden]{display:none}
