@@ -609,7 +609,7 @@ const ocr = { lang: "vie+eng", ran: null };
 function ocrMsg(t, ok) { const m = $("ocr-msg"); m.textContent = t || ""; m.classList.toggle("ok", !!ok); }
 function cleanText(text, lang) {
   let t = text.replace(/\r/g, "").replace(/[ \t]+\n/g, "\n").trim();
-  if (lang.startsWith("jpn")) // tiếng Nhật không dùng dấu cách giữa các chữ, Tesseract hay chèn thừa
+  if (lang.includes("jpn")) // tiếng Nhật không dùng dấu cách giữa các chữ, Tesseract hay chèn thừa
     t = t.replace(/(?<=[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]) +(?=[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef])/g, "");
   return t;
 }
