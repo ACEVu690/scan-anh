@@ -93,14 +93,9 @@
 <!-- Màn hình 5: nhận chữ (OCR) và xuất Word -->
 <section id="screen-ocr" class="screen">
   <header><button id="ocr-back" class="link">‹ Quay lại</button><h2>Nhận chữ (OCR)</h2></header>
-  <div class="chips" id="ocr-langs">
-    <button data-l="vie+eng" class="on">Việt + Anh</button>
-    <button data-l="vie+jpn">Việt + Nhật</button>
-    <button data-l="vie+jpn+eng">Việt + Nhật + Anh</button>
-    <button data-l="jpn+eng">Nhật + Anh</button>
-  </div>
+  <p class="hint left" id="ocr-langs">Ngôn ngữ: tiếng Việt + tiếng Nhật</p>
   <main>
-    <p class="hint left">Gói tiếng Nhật (~2 MB) tải thêm lần đầu bạn chọn, sau đó dùng được ngoại tuyến. Chọn Việt + Nhật + Anh cho tài liệu có cả hai thứ tiếng, chậm hơn khoảng 1,5 lần. Kết quả chỉ chính xác khi ảnh rõ, hãy đọc lại và sửa trước khi dùng.</p>
+    <p class="hint left">Dùng được ngoại tuyến. Kết quả chỉ chính xác khi ảnh rõ, hãy đọc lại và sửa trước khi dùng.</p>
     <button id="ocr-start" class="btn primary" style="width:100%">Bắt đầu nhận chữ</button>
     <p id="ocr-msg" class="msg"></p>
     <div id="ocr-results"></div>

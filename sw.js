@@ -1,11 +1,11 @@
 // Service worker: lưu sẵn các file của app để dùng khi không có mạng.
 // Khi sửa app, đổi số VERSION để điện thoại tải bản mới.
-const VERSION = "scan-anh-v8";
+const VERSION = "scan-anh-v9";
 const FILES = [
   "./", "index.html", "style.css", "app.js", "manifest.webmanifest",
   "lib/opencv.js", "lib/jspdf.umd.min.js", "lib/pdf-lib.min.js", "lib/docx.iife.min.js",
   "lib/tess/tesseract.min.js", "lib/tess/worker.min.js",
-  "lib/tess/lang/eng.traineddata.gz", "lib/tess/lang/vie.traineddata.gz",
+  "lib/tess/lang/vie.traineddata.gz", "lib/tess/lang/jpn.traineddata.gz",
   "icons/icon-192.png", "icons/icon-512.png",
 ];
 self.addEventListener("install", (e) => {

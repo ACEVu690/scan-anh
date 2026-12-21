@@ -660,7 +660,7 @@ $("in-pdf").addEventListener("change", onPdfPicked);
 $("tool-go").addEventListener("click", runTool);
 
 /* ---------- OCR (Tesseract.js) và xuất Word (docx) ---------- */
-const ocr = { lang: "vie+eng", ran: null };
+const ocr = { lang: "vie+jpn", ran: null };
 function ocrMsg(t, ok) { const m = $("ocr-msg"); m.textContent = t || ""; m.classList.toggle("ok", !!ok); }
 function cleanText(text, lang) {
   let t = text.replace(/\r/g, "").replace(/[ \t]+\n/g, "\n").trim();
