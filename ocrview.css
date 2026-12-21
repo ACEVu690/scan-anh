@@ -1,1 +1,42 @@
-/* ocrview.css */
+/* ocrview.css: màn Nhận chữ, mỗi trang là một thẻ (ảnh + chữ + trạng thái) */
+#screen-ocr{position:relative}
+#screen-ocr #ocr-langs{padding:8px 16px 0}
+#screen-ocr main{padding:12px 16px}
+#screen-ocr .hint.left{padding:0 0 10px}
+#screen-ocr .btn{min-height:44px}
+
+.ocr-top{display:flex;flex-direction:column;gap:8px;margin:4px 0 8px}
+.ocr-sum{margin:0;font-weight:600;font-size:15px}
+.ocr-top .opt{margin:2px 0}
+.ocr-top .opt input{width:20px;height:20px;flex:none}
+
+.ocr-card{display:flex;flex-direction:column;gap:10px;background:#1f2937;border-radius:12px;padding:10px;margin:12px 0}
+.ocr-img{background:#fff;border-radius:8px;overflow:hidden;display:flex;justify-content:center}
+.ocr-img img{display:block;max-width:100%;max-height:36vh;object-fit:contain;cursor:zoom-in}
+.ocr-txt{display:flex;flex-direction:column;gap:8px;min-width:0}
+.ocr-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ocr-badge{font-size:13px;padding:4px 10px;border-radius:12px;background:#374151;color:#d1d5db;text-align:right}
+.ocr-badge.good{background:#14532d;color:#bbf7d0}
+.ocr-badge.low{background:#78350f;color:#fde68a}
+.ocr-badge.none{background:#7f1d1d;color:#fecaca}
+.ocr-badge.work{background:#1e3a8a;color:#bfdbfe}
+.ocr-txt textarea{width:100%;flex:1;min-height:160px;padding:10px;border-radius:8px;border:1px solid #4b5563;background:#111827;color:#fff;font:15px/1.5 system-ui,sans-serif;resize:vertical}
+.ocr-txt textarea:disabled{opacity:.6}
+.ocr-note{margin:0;font-size:13px;color:#9ca3af;min-height:0}
+.ocr-note:empty{display:none}
+.ocr-btns{display:flex;flex-wrap:wrap;gap:8px}
+.ocr-btns .btn{flex:1 1 140px;font-size:14px;min-height:44px}
+.ocr-btns .btn[hidden]{display:none}
+
+/* màn rộng: ảnh bên trái, chữ bên phải, cao bằng nhau */
+@media (min-width:700px){
+  .ocr-card{flex-direction:row;height:440px}
+  .ocr-img{flex:1 1 50%;min-width:0;align-items:center}
+  .ocr-img img{max-height:100%;height:100%;width:100%}
+  .ocr-txt{flex:1 1 50%}
+  .ocr-txt textarea{min-height:0;resize:none}
+}
+
+.ocr-zoom{position:absolute;inset:0;z-index:5;background:#000e;overflow:auto;display:flex;align-items:flex-start;justify-content:center;padding:12px;cursor:zoom-out}
+.ocr-zoom[hidden]{display:none}
+.ocr-zoom img{max-width:100%;background:#fff}

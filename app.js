@@ -344,6 +344,69 @@ function rotate90(canvas) {
   return c;
 }
 
+/* ---------- Kính lúp khi kéo góc ---------- */
+const LOUPE_SIZE = 130, LOUPE_ZOOM = 3, LOUPE_GAP = 90;
+let loupeBox = null, loupeRaf = 0, loupeArgs = null;
+function ensureLoupe() {
+  if (loupeBox) return loupeBox;
+  loupeBox = document.createElement("div");
+  loupeBox.id = "loupe"; loupeBox.hidden = true;
+  const c = document.createElement("canvas");
+  loupeBox.appendChild(c);
+  document.body.appendChild(loupeBox);
+  return loupeBox;
+}
+function showLoupe(p, svg, s) {
+  loupeArgs = { p, svg, s };
+  if (!loupeRaf) loupeRaf = requestAnimationFrame(paintLoupe); // gộp nhiều lần cập nhật thành 1 lần vẽ mỗi khung hình
+}
+function hideLoupe() {
+  loupeArgs = null;
+  if (loupeRaf) { cancelAnimationFrame(loupeRaf); loupeRaf = 0; }
+  if (loupeBox) loupeBox.hidden = true;
+}
+function paintLoupe() {
+  loupeRaf = 0;
+  if (!loupeArgs) return;
+  const { p, svg, s } = loupeArgs;
+  const box = ensureLoupe(), cvs = box.firstChild;
+  const b = svg.getBoundingClientRect();
+  const k = b.width / s.width;            // 1 điểm ảnh gốc = k px trên màn hình
+  const px = b.left + p.x * k, py = b.top + p.y * k; // vị trí chấm trên màn hình
+  // Vị trí kính lúp: mặc định phía trên chấm, gần mép trên thì xuống dưới, luôn nằm trong màn hình
+  const half = LOUPE_SIZE / 2, vw = window.innerWidth, vh = window.innerHeight;
+  let cy = py - LOUPE_GAP - half;
+  if (cy - half < 8) cy = py + LOUPE_GAP + half;
+  cy = Math.min(vh - half - 8, Math.max(half + 8, cy));
+  const cx = Math.min(vw - half - 8, Math.max(half + 8, px));
+  box.style.left = (cx - half) + "px"; box.style.top = (cy - half) + "px";
+  box.hidden = false;
+  // Vẽ vùng ảnh gốc (độ phân giải đầy đủ) quanh chấm, phóng to LOUPE_ZOOM lần
+  const dpr = window.devicePixelRatio || 1, px2 = Math.round(LOUPE_SIZE * dpr);
+  if (cvs.width !== px2) { cvs.width = px2; cvs.height = px2; }
+  const ctx = cvs.getContext("2d");
+  const w = LOUPE_SIZE / (k * LOUPE_ZOOM);   // bề rộng vùng lấy từ ảnh gốc (điểm ảnh gốc)
+  const sx = p.x - w / 2, sy = p.y - w / 2, f = px2 / w; // f = số px canvas kính lúp / 1 điểm ảnh gốc
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, px2, px2); // nền đen cho phần ngoài ảnh
+  const x0 = Math.max(0, sx), y0 = Math.max(0, sy), x1 = Math.min(s.width, sx + w), y1 = Math.min(s.height, sy + w);
+  if (x1 > x0 && y1 > y0) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(s, x0, y0, x1 - x0, y1 - y0, (x0 - sx) * f, (y0 - sy) * f, (x1 - x0) * f, (y1 - y0) * f);
+  }
+  // Viền khung xanh
+  ctx.beginPath();
+  state.corners.forEach((c, i) => { const X = (c.x - sx) * f, Y = (c.y - sy) * f; i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); });
+  ctx.closePath();
+  ctx.strokeStyle = "#3b82f6"; ctx.lineWidth = 2 * dpr; ctx.stroke();
+  // Chữ thập ở tâm (chính là vị trí chấm)
+  const m = px2 / 2, L = 9 * dpr;
+  ctx.lineWidth = 1.5 * dpr;
+  for (const [col, extra] of [["#000", dpr], ["#fff", 0]]) {
+    ctx.strokeStyle = col; ctx.lineWidth = 1.5 * dpr + extra;
+    ctx.beginPath(); ctx.moveTo(m - L, m); ctx.lineTo(m + L, m); ctx.moveTo(m, m - L); ctx.lineTo(m, m + L); ctx.stroke();
+  }
+}
+
 /* ---------- Màn hình chỉnh 4 góc ---------- */
 const NS = "http://www.w3.org/2000/svg";
 function drawEditor() {
@@ -368,14 +431,20 @@ function drawEditor() {
     g.append(hit, dot); svg.appendChild(g);
     g.addEventListener("pointerdown", (e) => {
       g.setPointerCapture(e.pointerId);
+      showLoupe(p, svg, s); // hiện kính lúp khi bắt đầu kéo
       const move = (ev) => {
         const b = svg.getBoundingClientRect();
         p.x = Math.min(s.width, Math.max(0, ((ev.clientX - b.left) / b.width) * s.width));
         p.y = Math.min(s.height, Math.max(0, ((ev.clientY - b.top) / b.height) * s.height));
         update();
+        showLoupe(p, svg, s);
       };
-      const up = () => { g.removeEventListener("pointermove", move); g.removeEventListener("pointerup", up); };
+      const up = () => {
+        g.removeEventListener("pointermove", move); g.removeEventListener("pointerup", up);
+        g.removeEventListener("pointercancel", up); hideLoupe();
+      };
       g.addEventListener("pointermove", move); g.addEventListener("pointerup", up);
+      g.addEventListener("pointercancel", up);
     });
     return g;
   });
@@ -501,20 +570,18 @@ async function saveFile(blob, name, type = "application/pdf") { // trên điện
 }
 const blobToDataUrl = (b) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(b); });
 async function exportPdf() {
-  busy(true); await tick();
+  const searchable = getSearchable(); // getSearchable, getPaper, buildPdf nằm trong pdfexport.js
+  busy(true, searchable ? "Đang chuẩn bị bộ nhận chữ…" : "Đang xử lý…"); await tick();
   try {
-    const { jsPDF } = window.jspdf;
-    let doc = null;
-    for (const p of state.pages) {
-      const c = await createImageBitmap(p.blob);
-      const wmm = 210, hmm = (210 * c.height) / c.width; // khổ rộng 210mm (A4), cao theo tỉ lệ ảnh
-      c.close && c.close();
-      const o = wmm > hmm ? "l" : "p";
-      if (!doc) doc = new jsPDF({ orientation: o, unit: "mm", format: [wmm, hmm] });
-      else doc.addPage([wmm, hmm], o);
-      doc.addImage(await blobToDataUrl(p.blob), "JPEG", 0, 0, wmm, hmm, undefined, "FAST");
-    }
-    await saveFile(doc.output("blob"), "scan-" + stamp() + ".pdf");
+    const blob = await buildPdf(state.pages, {
+      paper: getPaper(), searchable,
+      onProgress: (i, total, t) => { if (searchable) busy(true, `Đang tạo PDF tìm kiếm được: trang ${i}/${total}… ${t}`); },
+    });
+    await saveFile(blob, "scan-" + stamp() + ".pdf");
+    const f = buildPdf.lastFailed;
+    if (searchable && f.length) alert("Đã xuất PDF. Không nhận được chữ ở trang: " + f.join(", ") + " (các trang này không tìm kiếm được).");
+  } catch (e) {
+    alert("Không tạo được PDF. " + (e.message || e));
   } finally { busy(false); }
 }
 
@@ -678,7 +745,23 @@ $("in-pdf").addEventListener("change", onPdfPicked);
 $("tool-go").addEventListener("click", runTool);
 
 /* ---------- OCR (Tesseract.js) và xuất Word (docx) ---------- */
-const ocr = { lang: "vie+jpn", ran: null };
+const ocr = { lang: "vie+jpn", ran: null, running: false, urls: [], cards: [], progress: null };
+
+/* Ngưỡng đánh giá chất lượng một trang sau khi nhận chữ (số liệu lưu trong trang: p.ocrConf, p.ocrChars):
+   - ít hơn OCR_MIN_CHARS ký tự (không tính khoảng trắng): coi như "Chưa đọc được chữ" (ảnh trắng, nhiễu, hoặc bị xoay);
+   - độ tin cậy trung bình dưới OCR_LOW_CONF (thang 0-100 của Tesseract): "Có thể sai nhiều, hãy kiểm tra";
+   - còn lại: "Đã đọc tốt". Ngưỡng 60 chọn vì chữ in rõ thường đạt 80-95, ảnh mờ hoặc bị nghiêng thường dưới 60. */
+const OCR_MIN_CHARS = 5, OCR_LOW_CONF = 60;
+function ocrStatus(p) {
+  if (p.ocrConf === undefined || p.ocrChars === undefined) return null; // chưa nhận chữ lần nào
+  if (p.ocrChars < OCR_MIN_CHARS) return { key: "none", rank: 0, label: "Chưa đọc được chữ" };
+  if (p.ocrConf < OCR_LOW_CONF) return { key: "low", rank: 1, label: "Có thể sai nhiều, hãy kiểm tra" };
+  return { key: "good", rank: 2, label: "Đã đọc tốt" };
+}
+const ocrBad = (p) => { const s = ocrStatus(p); return !!s && s.rank < 2; };
+// Điểm để so sánh hai lần đọc của cùng một trang (cao hơn là tốt hơn)
+const ocrScore = (conf, chars) => conf * Math.sqrt(Math.min(chars, 300));
+
 function ocrMsg(t, ok) { const m = $("ocr-msg"); m.textContent = t || ""; m.classList.toggle("ok", !!ok); }
 function cleanText(text, lang) {
   let t = text.replace(/\r/g, "").replace(/[ \t]+\n/g, "\n").trim();
@@ -686,52 +769,177 @@ function cleanText(text, lang) {
     t = t.replace(/(?<=[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]) +(?=[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef])/g, "");
   return t;
 }
+
+// Xem ảnh trang lớn: chạm vào ảnh để mở, chạm lần nữa để đóng
+function ocrZoom(url) {
+  const z = $("ocr-zoom"); z.querySelector("img").src = url; z.hidden = false;
+}
+$("ocr-zoom").addEventListener("click", () => { $("ocr-zoom").hidden = true; });
+
+// Khoá/mở các nút nhận chữ khi đang chạy (mỗi lúc chỉ chạy một lượt, vì dùng chung bộ nhận chữ)
+function ocrLock(on) {
+  ocr.running = on;
+  document.querySelectorAll("#screen-ocr .ocr-act, #ocr-start").forEach((b) => { b.disabled = on; });
+}
+
+// Cập nhật dòng trạng thái + nút của một thẻ trang
+function updateCard(i, working, note) {
+  const c = ocr.cards[i], p = state.pages[i]; if (!c || !p) return;
+  const s = ocrStatus(p);
+  c.badge.className = "ocr-badge " + (working ? "work" : s ? s.key : "idle");
+  c.badge.textContent = working || (s ? s.label : "Chưa nhận chữ");
+  c.note.textContent = note || "";
+  c.rot.hidden = !(s && s.rank < 2);
+  c.ta.disabled = !!working;
+}
+function updateSummary() {
+  const el = $("ocr-sum"); if (!el) return;
+  const cnt = { good: 0, low: 0, none: 0 };
+  state.pages.forEach((p) => { const s = ocrStatus(p); if (s) cnt[s.key]++; });
+  const parts = [];
+  if (cnt.good) parts.push(`${cnt.good} tốt`);
+  if (cnt.low) parts.push(`${cnt.low} cần kiểm tra`);
+  if (cnt.none) parts.push(`${cnt.none} chưa đọc được`);
+  el.textContent = parts.length ? `${state.pages.length} trang: ${parts.join(", ")}` : "";
+  const bad = state.pages.some(ocrBad);
+  $("ocr-redo-bad").hidden = !bad;
+}
+
 function renderOcrResults() {
+  ocr.urls.forEach((u) => URL.revokeObjectURL(u)); ocr.urls = []; ocr.cards = [];
   const box = $("ocr-results"); box.innerHTML = "";
+  const any = state.pages.some((p) => p.text);
+  if (any) {
+    const top = document.createElement("div"); top.className = "ocr-top";
+    top.innerHTML = '<p id="ocr-sum" class="ocr-sum"></p>' +
+      '<button id="ocr-redo-bad" class="btn ocr-act" hidden>Đọc lại các trang chưa tốt</button>' +
+      '<label class="opt"><input type="checkbox" id="keep-lines" checked> Giữ nguyên ngắt dòng khi lưu Word (bỏ tích để nối thành đoạn văn)</label>';
+    box.appendChild(top);
+    $("ocr-redo-bad").addEventListener("click", () => {
+      const idx = []; state.pages.forEach((p, i) => { if (ocrBad(p)) idx.push(i); });
+      if (idx.length) runOcr(idx);
+    });
+  }
   state.pages.forEach((p, i) => {
-    const d = document.createElement("div"); d.className = "ocr-page";
-    d.innerHTML = `<label>Trang ${i + 1}</label><textarea spellcheck="false"></textarea>`;
+    const url = URL.createObjectURL(p.blob); ocr.urls.push(url);
+    const d = document.createElement("div"); d.className = "ocr-card";
+    d.innerHTML = `<div class="ocr-img"><img alt="Trang ${i + 1}" title="Chạm để xem lớn"></div>
+      <div class="ocr-txt">
+        <div class="ocr-head"><b>Trang ${i + 1}</b><span class="ocr-badge idle"></span></div>
+        <textarea spellcheck="false"></textarea>
+        <p class="ocr-note"></p>
+        <div class="ocr-btns">
+          <button class="btn ocr-act" data-a="redo">Đọc lại trang này</button>
+          <button class="btn ocr-act" data-a="rot" hidden>Xoay rồi đọc lại</button>
+        </div>
+      </div>`;
+    const img = d.querySelector("img"); img.src = url; img.addEventListener("click", () => ocrZoom(url));
     const ta = d.querySelector("textarea"); ta.value = p.text || "";
     ta.addEventListener("input", () => { p.text = ta.value; document.dispatchEvent(new Event("pageschanged")); });
+    d.querySelector('[data-a="redo"]').addEventListener("click", () => runOcr([i]));
+    d.querySelector('[data-a="rot"]').addEventListener("click", () => rotateAndRedo(i));
+    ocr.cards[i] = { badge: d.querySelector(".ocr-badge"), note: d.querySelector(".ocr-note"), rot: d.querySelector('[data-a="rot"]'), ta, img };
     box.appendChild(d);
+    updateCard(i);
   });
-  const any = state.pages.some((p) => p.text);
+  updateSummary();
   $("ocr-actions").hidden = !any;
-  if (any && !box.querySelector(".opt")) {
-    const o = document.createElement("label"); o.className = "opt";
-    o.innerHTML = '<input type="checkbox" id="keep-lines" checked> Giữ nguyên ngắt dòng khi lưu Word (bỏ tích để nối thành đoạn văn)';
-    box.prepend(o);
-  }
+  ocrLock(ocr.running);
 }
-async function runOcr() {
-  if (!state.pages.length) return;
-  ocrMsg(""); $("ocr-start").disabled = true; busy(true, "Đang chuẩn bị bộ nhận chữ…");
-  let worker;
+
+// Tạo bộ nhận chữ (dùng chung cho cả lượt đọc). ocr.progress(pct) được gọi khi đang đọc
+async function makeOcrWorker() {
+  const base = new URL("lib/tess/", location.href).href;
+  return Tesseract.createWorker(ocr.lang, 1, {
+    workerPath: base + "worker.min.js", corePath: base, langPath: base + "lang", workerBlobURL: false, cacheMethod: "none",
+    logger: (m) => {
+      if (!ocr.progress) return;
+      if (m.status === "recognizing text") ocr.progress(Math.round((m.progress || 0) * 100));
+      else if (/loading|initializ/.test(m.status)) ocr.progress(-1);
+    },
+  });
+}
+// Đọc chữ một ảnh, trả về {text, conf, chars}
+async function readBlob(worker, blob) {
+  const r = await worker.recognize(blob);
+  const text = cleanText(r.data.text, ocr.lang);
+  return { text, conf: r.data.confidence || 0, chars: text.replace(/\s/g, "").length };
+}
+function applyRead(p, r) { p.text = r.text; p.ocrConf = Math.round(r.conf); p.ocrChars = r.chars; }
+
+// indexes: danh sách chỉ số trang cần đọc; bỏ trống = đọc tất cả (như cũ, có màn che "đang xử lý")
+async function runOcr(indexes) {
+  if (ocr.running) return;
+  const all = !Array.isArray(indexes);
+  const list = all ? state.pages.map((_, i) => i) : indexes.filter((i) => state.pages[i]);
+  if (!list.length) return;
+  ocrMsg(""); ocrLock(true);
+  if (all) busy(true, "Đang chuẩn bị bộ nhận chữ…");
+  else list.forEach((i) => updateCard(i, "Đang chờ…"));
+  let worker, cur = 0;
+  const say = (i, text) => { if (all) busy(true, text); else updateCard(i, text); };
   try {
-    const base = new URL("lib/tess/", location.href).href;
-    const lang = ocr.lang, total = state.pages.length;
-    let cur = 0;
-    worker = await Tesseract.createWorker(lang, 1, {
-      workerPath: base + "worker.min.js", corePath: base, langPath: base + "lang", workerBlobURL: false, cacheMethod: "none",
-      logger: (m) => {
-        const pct = Math.round((m.progress || 0) * 100);
-        if (m.status === "recognizing text") busy(true, `Đang nhận chữ trang ${cur}/${total}… ${pct}%`);
-        else if (/loading|initializ/.test(m.status)) busy(true, "Đang chuẩn bị bộ nhận chữ…");
-      },
-    });
-    for (const p of state.pages) {
-      cur++; busy(true, `Đang nhận chữ trang ${cur}/${total}…`);
-      const r = await worker.recognize(p.blob);
-      p.text = cleanText(r.data.text, lang);
+    ocr.progress = (pct) => {
+      const i = list[Math.max(cur - 1, 0)];
+      say(i, pct < 0 ? "Đang chuẩn bị bộ nhận chữ…" : `Đang nhận chữ trang ${cur}/${list.length}… ${pct}%`);
+    };
+    if (!all) list.forEach((i) => updateCard(i, "Đang chuẩn bị bộ nhận chữ…"));
+    worker = await makeOcrWorker();
+    for (const i of list) {
+      cur++; say(i, `Đang nhận chữ trang ${cur}/${list.length}…`);
+      const p = state.pages[i];
+      if (!all) updateCard(i, "Đang đọc…");
+      applyRead(p, await readBlob(worker, p.blob));
+      if (!all) { ocr.cards[i].ta.value = p.text; updateCard(i); }
     }
-    ocr.ran = lang;
+    ocr.ran = ocr.lang;
     document.dispatchEvent(new Event("pageschanged")); // lưu chữ vừa nhận vào máy
     ocrMsg("Xong. Bạn có thể sửa chữ ngay trong ô bên dưới.", true);
   } catch (err) {
+    list.forEach((i) => updateCard(i));
     ocrMsg("Không nhận chữ được. Lần đầu cần có mạng để tải bộ nhận chữ. Chi tiết: " + (err.message || err));
   } finally {
+    ocr.progress = null;
     if (worker) await worker.terminate();
-    busy(false); $("ocr-start").disabled = false; renderOcrResults();
+    if (all) busy(false);
+    ocrLock(false); renderOcrResults();
+  }
+}
+
+// Xoay ảnh trang 90° rồi đọc lại. Thử xoay phải; nếu chưa tốt hơn thì thử xoay trái (ảnh có thể bị nghiêng ngược lại).
+// Chỉ giữ ảnh xoay nếu kết quả tốt hơn, nếu không thì giữ nguyên ảnh và chữ cũ.
+async function rotateAndRedo(i) {
+  if (ocr.running) return;
+  const p = state.pages[i]; if (!p) return;
+  ocrMsg(""); ocrLock(true);
+  let worker;
+  try {
+    ocr.progress = (pct) => updateCard(i, pct < 0 ? "Đang chuẩn bị bộ nhận chữ…" : `Đang thử xoay… ${pct}%`);
+    updateCard(i, "Đang chuẩn bị bộ nhận chữ…");
+    worker = await makeOcrWorker();
+    const base = await blobToCanvas(p.blob);
+    let best = null, bestScore = ocrScore(p.ocrConf || 0, p.ocrChars || 0);
+    const oldRank = ocrStatus(p) ? ocrStatus(p).rank : -1;
+    for (const turns of [1, 3]) { // 1 = xoay phải 90°, 3 = xoay trái 90°
+      const c = rotN(base, turns), blob = await toBlob(c, 0.88);
+      const r = await readBlob(worker, blob);
+      const rank = r.chars < OCR_MIN_CHARS ? 0 : r.conf < OCR_LOW_CONF ? 1 : 2;
+      const sc = ocrScore(r.conf, r.chars);
+      if ((rank > oldRank || (rank === oldRank && sc > bestScore)) && (!best || sc > bestScore)) { best = { c, blob, r, turns }; bestScore = sc; }
+      if (rank === 2) break; // đã tốt thì khỏi thử hướng còn lại
+    }
+    if (best) {
+      p.blob = best.blob; p.thumb = makeThumb(best.c); p.rot = (p.rot + best.turns) % 4;
+      applyRead(p, best.r);
+      document.dispatchEvent(new Event("pageschanged"));
+      ocrMsg(`Trang ${i + 1}: đã xoay ảnh và đọc tốt hơn.`, true);
+    } else ocrMsg(`Trang ${i + 1}: xoay ảnh không đọc tốt hơn nên giữ nguyên như cũ. Bạn thử "Đọc lại trang này" hoặc chỉnh lại góc/bộ lọc ở màn Tài liệu.`);
+  } catch (err) {
+    ocrMsg("Không nhận chữ được. Chi tiết: " + (err.message || err));
+  } finally {
+    ocr.progress = null;
+    if (worker) await worker.terminate();
+    ocrLock(false); renderOcrResults();
   }
 }
 const allText = () => state.pages.map((p, i) => (p.text || "").trim()).filter(Boolean).join("\n\n");
@@ -766,7 +974,7 @@ $("ocr-langs").addEventListener("click", (e) => {
   if (!e.target.dataset.l) return; ocr.lang = e.target.dataset.l;
   document.querySelectorAll("#ocr-langs button").forEach((b) => b.classList.toggle("on", b === e.target));
 });
-$("ocr-start").addEventListener("click", runOcr);
+$("ocr-start").addEventListener("click", () => runOcr());
 $("ocr-copy").addEventListener("click", async () => {
   try { await navigator.clipboard.writeText(allText()); ocrMsg("Đã sao chép.", true); } catch (e) { ocrMsg("Máy không cho sao chép tự động, hãy bôi đen chữ và sao chép tay."); }
 });
