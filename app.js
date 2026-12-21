@@ -338,6 +338,16 @@ async function editPage(i) {
 }
 
 /* ---------- Xuất PDF ---------- */
+const stamp = () => new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
+async function saveFile(blob, name) { // trên điện thoại mở bảng chia sẻ, trên máy tính thì tải về
+  const file = new File([blob], name, { type: "application/pdf" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === "AbortError") return; }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
 const blobToDataUrl = (b) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(b); });
 async function exportPdf() {
   busy(true); await tick();
@@ -353,15 +363,7 @@ async function exportPdf() {
       else doc.addPage([wmm, hmm], o);
       doc.addImage(await blobToDataUrl(p.blob), "JPEG", 0, 0, wmm, hmm, undefined, "FAST");
     }
-    const blob = doc.output("blob");
-    const name = "scan-" + new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "") + ".pdf";
-    const file = new File([blob], name, { type: "application/pdf" });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === "AbortError") return; }
-    }
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob); a.download = name; a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    await saveFile(doc.output("blob"), "scan-" + stamp() + ".pdf");
   } finally { busy(false); }
 }
 
@@ -426,8 +428,107 @@ $("filter-done").addEventListener("click", async () => {
   nextInQueue();
 });
 
+/* ---------- Công cụ PDF: ghép, tách, xoá trang (dùng pdf-lib) ---------- */
+const tools = { mode: "merge", files: [] }; // files: [{name, bytes, pages}]
+const HELP = {
+  merge: "Chọn nhiều file PDF, sắp thứ tự bằng ▲ ▼, rồi lưu thành một file.",
+  split: "Chọn một file PDF, gõ các trang muốn giữ lại, app lưu thành file mới (file gốc không đổi).",
+  delete: "Chọn một file PDF, gõ các trang muốn xoá, app lưu file mới không còn các trang đó.",
+};
+function parseRange(text, max) { // "1-3, 5, 8-" -> [1,2,3,5,8,...,max]; lỗi thì ném Error có lời nhắn
+  const set = new Set();
+  for (const part of text.split(/[,;\s]+/).filter(Boolean)) {
+    const m = part.match(/^(\d+)(?:-(\d*))?$/);
+    if (!m) throw new Error(`"${part}" chưa đúng. Hãy gõ kiểu 1-3, 5, 8-10.`);
+    const a = +m[1], b = m[2] === undefined ? a : m[2] === "" ? max : +m[2];
+    if (a < 1 || b > max || a > b) throw new Error(`"${part}" nằm ngoài khoảng 1-${max} của file.`);
+    for (let i = a; i <= b; i++) set.add(i);
+  }
+  if (!set.size) throw new Error("Bạn chưa nhập trang nào.");
+  return [...set].sort((x, y) => x - y);
+}
+function toolMsg(t, ok) { const m = $("tool-msg"); m.textContent = t || ""; m.classList.toggle("ok", !!ok); }
+function setToolMode(mode) {
+  tools.mode = mode; tools.files = []; toolMsg("");
+  document.querySelectorAll("#tool-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.t === mode));
+  $("tool-help").textContent = HELP[mode];
+  $("in-pdf").multiple = mode === "merge";
+  $("tool-range").value = "";
+  $("tool-range-label").textContent = mode === "split" ? "Trang muốn giữ lại:" : "Trang muốn xoá:";
+  renderToolFiles();
+}
+function renderToolFiles() {
+  const box = $("tool-files"); box.innerHTML = "";
+  const n = tools.files.length;
+  tools.files.forEach((f, i) => {
+    const d = document.createElement("div"); d.className = "file";
+    d.innerHTML = `<span class="nm"></span><small>${f.pages} trang</small>` +
+      (tools.mode === "merge" ? `<button data-a="up" ${i === 0 ? "disabled" : ""}>▲</button><button data-a="down" ${i === n - 1 ? "disabled" : ""}>▼</button>` : "") +
+      `<button data-a="del">✕</button>`;
+    d.querySelector(".nm").textContent = f.name;
+    const sw = (j) => { [tools.files[i], tools.files[j]] = [tools.files[j], tools.files[i]]; renderToolFiles(); };
+    d.querySelector('[data-a="del"]').onclick = () => { tools.files.splice(i, 1); renderToolFiles(); };
+    const up = d.querySelector('[data-a="up"]'); if (up) up.onclick = () => sw(i - 1);
+    const dn = d.querySelector('[data-a="down"]'); if (dn) dn.onclick = () => sw(i + 1);
+    box.appendChild(d);
+  });
+  $("tool-range-box").hidden = tools.mode === "merge" || n === 0;
+  $("tool-go").disabled = tools.mode === "merge" ? n < 2 : n === 0;
+  $("tool-go").textContent = { merge: "Ghép và lưu PDF", split: "Tách và lưu PDF", delete: "Xoá trang và lưu PDF" }[tools.mode];
+}
+async function onPdfPicked(e) {
+  const picked = [...e.target.files]; e.target.value = ""; toolMsg("");
+  if (tools.mode !== "merge") tools.files = [];
+  busy(true); await tick();
+  try {
+    for (const f of picked) {
+      try {
+        const bytes = await f.arrayBuffer();
+        const doc = await PDFLib.PDFDocument.load(bytes);
+        tools.files.push({ name: f.name, bytes, pages: doc.getPageCount() });
+      } catch (err) {
+        toolMsg(/encrypt/i.test(err.message) ? `"${f.name}" có mật khẩu, app chưa mở được.` : `Không đọc được "${f.name}". Có thể file bị lỗi.`);
+      }
+    }
+  } finally { busy(false); }
+  renderToolFiles();
+}
+async function runTool() {
+  toolMsg(""); busy(true); await tick();
+  try {
+    const out = await PDFLib.PDFDocument.create();
+    let name;
+    if (tools.mode === "merge") {
+      for (const f of tools.files) {
+        const src = await PDFLib.PDFDocument.load(f.bytes);
+        (await out.copyPages(src, src.getPageIndices())).forEach((p) => out.addPage(p));
+      }
+      name = "ghep-" + stamp() + ".pdf";
+    } else {
+      const f = tools.files[0], src = await PDFLib.PDFDocument.load(f.bytes);
+      const chosen = parseRange($("tool-range").value, f.pages);
+      let keep = chosen;
+      if (tools.mode === "delete") {
+        keep = src.getPageIndices().map((i) => i + 1).filter((p) => !chosen.includes(p));
+        if (!keep.length) throw new Error("Không thể xoá hết mọi trang.");
+      }
+      (await out.copyPages(src, keep.map((p) => p - 1))).forEach((p) => out.addPage(p));
+      name = (tools.mode === "split" ? "tach-" : "xoa-trang-") + f.name.replace(/\.pdf$/i, "") + ".pdf";
+    }
+    const bytes = await out.save();
+    toolMsg(`Xong, file mới có ${out.getPageCount()} trang.`, true);
+    await saveFile(new Blob([bytes], { type: "application/pdf" }), name);
+  } catch (err) { toolMsg(err.message); }
+  finally { busy(false); }
+}
+$("btn-tools").addEventListener("click", () => { setToolMode("merge"); show("tools"); });
+$("tools-back").addEventListener("click", () => show("home"));
+$("tool-tabs").addEventListener("click", (e) => { if (e.target.dataset.t) setToolMode(e.target.dataset.t); });
+$("in-pdf").addEventListener("change", onPdfPicked);
+$("tool-go").addEventListener("click", runTool);
+
 /* ---------- Khởi động ---------- */
 renderPages();
 waitForCv();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
-window.ScanCore = { detectCorners, warp, applyFilter, render, state }; // dùng khi kiểm thử
+window.ScanCore = { tools, parseRange, detectCorners, warp, applyFilter, render, state }; // dùng khi kiểm thử

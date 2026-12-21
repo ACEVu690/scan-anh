@@ -17,6 +17,7 @@
   <header><h1>Scan Ảnh</h1><span id="status" class="status">Đang tải bộ xử lý ảnh…</span></header>
   <div class="toolbar">
     <label class="chk"><input id="quick" type="checkbox"> Scan nhanh (tự động hết)</label>
+    <button id="btn-tools" class="mini linkbtn">Công cụ PDF</button>
     <label class="mini">Nhập ảnh nguyên bản<input id="in-raw" type="file" accept="image/*" multiple hidden></label>
   </div>
   <main>
@@ -67,9 +68,31 @@
   </footer>
 </section>
 
+<!-- Màn hình 4: công cụ PDF -->
+<section id="screen-tools" class="screen">
+  <header><button id="tools-back" class="link">‹ Quay lại</button><h2>Công cụ PDF</h2></header>
+  <div class="chips" id="tool-tabs">
+    <button data-t="merge" class="on">Ghép</button>
+    <button data-t="split">Tách</button>
+    <button data-t="delete">Xoá trang</button>
+  </div>
+  <main>
+    <p id="tool-help" class="hint left"></p>
+    <label class="btn" id="tool-pick">Chọn file PDF<input id="in-pdf" type="file" accept="application/pdf,.pdf" multiple hidden></label>
+    <div id="tool-files" class="files"></div>
+    <div id="tool-range-box" hidden>
+      <label for="tool-range" id="tool-range-label"></label>
+      <input id="tool-range" type="text" inputmode="text" autocomplete="off" placeholder="Ví dụ: 1-3, 5, 8-10">
+    </div>
+    <p id="tool-msg" class="msg"></p>
+  </main>
+  <footer><button id="tool-go" class="btn primary" disabled>Lưu PDF</button></footer>
+</section>
+
 <div id="busy" class="busy" hidden>Đang xử lý…</div>
 
 <script src="lib/jspdf.umd.min.js"></script>
+<script src="lib/pdf-lib.min.js"></script>
 <script src="lib/opencv.js"></script>
 <script src="app.js"></script>
 </body>

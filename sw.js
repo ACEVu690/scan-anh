@@ -1,9 +1,9 @@
 // Service worker: lưu sẵn các file của app để dùng khi không có mạng.
 // Khi sửa app, đổi số VERSION để điện thoại tải bản mới.
-const VERSION = "scan-anh-v2";
+const VERSION = "scan-anh-v3";
 const FILES = [
   "./", "index.html", "style.css", "app.js", "manifest.webmanifest",
-  "lib/opencv.js", "lib/jspdf.umd.min.js",
+  "lib/opencv.js", "lib/jspdf.umd.min.js", "lib/pdf-lib.min.js",
   "icons/icon-192.png", "icons/icon-512.png",
 ];
 self.addEventListener("install", (e) => {
