@@ -14,22 +14,42 @@
 </head>
 <body>
 
-<!-- Màn hình 1: danh sách trang -->
+<!-- Màn hình chính (agent home) -->
 <section id="screen-home" class="screen active">
   <header><h1>Scan Ảnh</h1><span id="status" class="status">Đang tải bộ xử lý ảnh…</span></header>
+  <main class="narrow">
+    <div class="hero">
+      <button class="ring js-scan" aria-label="Quét ngay">📷</button>
+      <button id="btn-scan" class="scan-pill js-scan">Quét ngay</button>
+    </div>
+    <div class="tiles">
+      <button id="tile-merge" class="tile"><i>🔗</i><span>Ghép PDF</span></button>
+      <button id="tile-split" class="tile"><i>✂️</i><span>Tách PDF</span></button>
+      <label id="tile-img2pdf" class="tile"><i>🖼️</i><span>Ảnh sang PDF</span><input id="in-img2pdf" type="file" accept="image/*" multiple hidden></label>
+    </div>
+    <div class="sec-head"><h3>Gần đây</h3><button id="btn-all" class="link">Xem tất cả ›</button></div>
+    <div id="recent" class="doclist"></div>
+  </main>
+</section>
+
+<!-- Màn tài liệu: danh sách trang của tài liệu đang làm việc -->
+<section id="screen-doc" class="screen">
+  <header>
+    <button id="doc-back" class="link">‹ Trang chủ</button>
+    <button id="doc-name" class="doc-name" title="Chạm để đổi tên">Tài liệu</button>
+    <span id="doc-saved" class="status"></span>
+  </header>
   <div class="toolbar">
     <label class="chk"><input id="quick" type="checkbox"> Scan nhanh (tự động hết)</label>
-    <button id="btn-tools" class="mini linkbtn">Công cụ PDF</button>
     <label class="mini">Nhập ảnh nguyên bản<input id="in-raw" type="file" accept="image/*" multiple hidden></label>
   </div>
   <main>
-    <div id="empty" class="empty">Chưa có trang nào.<br>Bấm "Chụp ảnh" hoặc "Chọn ảnh" để bắt đầu.</div>
+    <div id="empty" class="empty">Chưa có trang nào.<br>Bấm "+ Thêm trang" hoặc "Chọn ảnh" để bắt đầu.</div>
     <div id="pages" class="pages"></div>
   </main>
+  <input id="in-camera" type="file" accept="image/*" capture="environment" hidden>
   <footer>
-    <label class="btn primary">Chụp ảnh
-      <input id="in-camera" type="file" accept="image/*" capture="environment" hidden>
-    </label>
+    <button id="btn-add" class="btn primary">+ Thêm trang</button>
     <label class="btn">Chọn ảnh
       <input id="in-gallery" type="file" accept="image/*" multiple hidden>
     </label>
@@ -37,6 +57,74 @@
     <button id="btn-pdf" class="btn" disabled>Xuất PDF</button>
   </footer>
 </section>
+
+<!-- Tất cả tài liệu -->
+<section id="screen-docs" class="screen">
+  <header><h2>Tất cả tài liệu</h2><span id="docs-count" class="status"></span></header>
+  <div class="searchbar"><input id="docs-search" type="search" placeholder="Tìm theo tên…" autocomplete="off"></div>
+  <main class="narrow">
+    <div id="docs-empty" class="empty" hidden></div>
+    <div id="docs-list" class="doclist"></div>
+  </main>
+</section>
+
+<!-- Công cụ -->
+<section id="screen-toolbox" class="screen">
+  <header><h2>Công cụ</h2></header>
+  <main class="narrow">
+    <button class="row" data-tool="merge"><i>🔗</i><span><b>Ghép PDF</b><small>Nối nhiều file PDF thành một</small></span><em>›</em></button>
+    <button class="row" data-tool="split"><i>✂️</i><span><b>Tách PDF</b><small>Giữ lại một số trang của file PDF</small></span><em>›</em></button>
+    <button class="row" data-tool="delete"><i>🗑️</i><span><b>Xoá trang PDF</b><small>Bỏ bớt trang không cần</small></span><em>›</em></button>
+    <label class="row"><i>🖼️</i><span><b>Ảnh sang PDF</b><small>Chọn nhiều ảnh, giữ nguyên ảnh gốc</small></span><em>›</em><input id="in-img2pdf-2" type="file" accept="image/*" multiple hidden></label>
+    <button class="row" id="tool-ocr"><i>🔤</i><span><b>Nhận chữ</b><small>Đọc chữ trên tài liệu gần nhất</small></span><em>›</em></button>
+  </main>
+</section>
+
+<!-- Tôi: cài đặt -->
+<section id="screen-me" class="screen">
+  <header><h2>Tôi</h2></header>
+  <main class="narrow">
+    <div class="card">
+      <h3>Kiểu làm rõ mặc định</h3>
+      <div class="chips" id="me-filters">
+        <button data-df="original">Gốc</button>
+        <button data-df="clear">Làm rõ</button>
+        <button data-df="gray">Xám</button>
+        <button data-df="bw">Đen trắng</button>
+      </div>
+      <p class="hint left">Dùng cho "Scan nhanh" và các trang mới.</p>
+    </div>
+    <div class="card">
+      <h3>Bộ nhớ</h3>
+      <p id="me-storage" class="hint left">Đang tính…</p>
+      <button id="me-clear" class="btn danger">Xoá toàn bộ tài liệu</button>
+    </div>
+    <div class="card">
+      <h3>Về ứng dụng</h3>
+      <p id="me-version" class="hint left"></p>
+      <p class="hint left">Ảnh được xử lý hoàn toàn trong máy, không gửi đi đâu.</p>
+    </div>
+  </main>
+</section>
+
+<!-- Thanh dưới (chỉ hiện ở 4 màn chính) -->
+<nav id="tabbar" class="tabbar" hidden>
+  <button data-tab="home"><i>🏠</i><span>Trang chủ</span></button>
+  <button data-tab="docs"><i>📄</i><span>Tất cả tài liệu</span></button>
+  <button data-tab="toolbox"><i>🧰</i><span>Công cụ</span></button>
+  <button data-tab="me"><i>👤</i><span>Tôi</span></button>
+</nav>
+
+<!-- Hộp thoại trong trang và thông báo nhỏ -->
+<div id="dlg" class="dlg" hidden>
+  <div class="dlg-box">
+    <h3 id="dlg-title"></h3>
+    <p id="dlg-text"></p>
+    <input id="dlg-input" type="text" maxlength="80" autocomplete="off">
+    <div class="dlg-acts"><button id="dlg-cancel" class="btn">Huỷ</button><button id="dlg-ok" class="btn primary">OK</button></div>
+  </div>
+</div>
+<div id="toast" class="toast" hidden></div>
 
 <!-- Màn hình 2: chỉnh 4 góc -->
 <section id="screen-edit" class="screen">
@@ -94,7 +182,7 @@
 
 <!-- Màn hình 5: nhận chữ (OCR) và xuất Word -->
 <section id="screen-ocr" class="screen">
-  <header><button id="ocr-back" class="link">‹ Quay lại</button><h2>Nhận chữ (OCR)</h2></header>
+  <header><button id="ocr-back" class="link">‹ Tài liệu</button><h2>Nhận chữ (OCR)</h2></header>
   <p class="hint left" id="ocr-langs">Ngôn ngữ: tiếng Việt + tiếng Nhật</p>
   <main>
     <p class="hint left">Dùng được ngoại tuyến. Kết quả chỉ chính xác khi ảnh rõ, hãy đọc lại và sửa trước khi dùng.</p>
@@ -110,6 +198,38 @@
 </section>
 
 <!-- CAMERA-SCREEN-START (agent camera sở hữu vùng này) -->
+<section id="screen-camera" class="screen">
+  <div class="cam-top">
+    <button id="cam-close" class="cam-btn" aria-label="Đóng">✕</button>
+    <span id="cam-count" class="cam-count">0 trang</span>
+    <button id="cam-done" class="cam-btn cam-donebtn" disabled>Xong ✓</button>
+  </div>
+  <div class="cam-modes">
+    <button id="cam-mode-single" class="cam-seg on">Đơn</button>
+    <button id="cam-mode-batch" class="cam-seg">Hàng loạt</button>
+  </div>
+  <div id="cam-stage" class="cam-stage">
+    <video id="cam-video" playsinline muted autoplay></video>
+    <svg id="cam-svg" class="cam-svg" preserveAspectRatio="none"><polygon id="cam-poly" points=""></polygon></svg>
+    <div id="cam-msg" class="cam-msg">Đang mở camera…</div>
+    <div id="cam-toast" class="cam-toast" hidden></div>
+    <div id="cam-fail" class="cam-fail" hidden>
+      <p id="cam-fail-text"></p>
+      <label class="cam-fallback">Chụp bằng camera máy<input id="cam-in-fallback" type="file" accept="image/*" capture="environment" hidden></label>
+    </div>
+  </div>
+  <label class="cam-auto"><input id="cam-auto" type="checkbox" checked> Tự chụp khi giữ yên</label>
+  <div class="cam-purposes">
+    <button class="cam-tab" data-p="text">Trích xuất văn bản</button>
+    <button class="cam-tab on" data-p="scan">Quét</button>
+    <button class="cam-tab" data-p="word">Thành Word</button>
+  </div>
+  <div class="cam-bottom">
+    <label class="cam-import">Nhập ảnh<input id="cam-in-gallery" type="file" accept="image/*" multiple hidden></label>
+    <button id="cam-shot" class="cam-shot" aria-label="Chụp"></button>
+    <div id="cam-state" class="cam-state"></div>
+  </div>
+</section>
 <!-- CAMERA-SCREEN-END -->
 
 <div id="busy" class="busy" hidden>Đang xử lý…</div>

@@ -672,8 +672,7 @@ async function runTool() {
   } catch (err) { toolMsg(err.message); }
   finally { busy(false); }
 }
-$("btn-tools").addEventListener("click", () => { setToolMode("merge"); show("tools"); });
-$("tools-back").addEventListener("click", () => show("home"));
+// Nút mở công cụ và nút quay lại của màn công cụ do home.js xử lý (biết quay về màn nào)
 $("tool-tabs").addEventListener("click", (e) => { if (e.target.dataset.t) setToolMode(e.target.dataset.t); });
 $("in-pdf").addEventListener("change", onPdfPicked);
 $("tool-go").addEventListener("click", runTool);
@@ -693,7 +692,7 @@ function renderOcrResults() {
     const d = document.createElement("div"); d.className = "ocr-page";
     d.innerHTML = `<label>Trang ${i + 1}</label><textarea spellcheck="false"></textarea>`;
     const ta = d.querySelector("textarea"); ta.value = p.text || "";
-    ta.addEventListener("input", () => { p.text = ta.value; });
+    ta.addEventListener("input", () => { p.text = ta.value; document.dispatchEvent(new Event("pageschanged")); });
     box.appendChild(d);
   });
   const any = state.pages.some((p) => p.text);
@@ -726,6 +725,7 @@ async function runOcr() {
       p.text = cleanText(r.data.text, lang);
     }
     ocr.ran = lang;
+    document.dispatchEvent(new Event("pageschanged")); // lưu chữ vừa nhận vào máy
     ocrMsg("Xong. Bạn có thể sửa chữ ngay trong ô bên dưới.", true);
   } catch (err) {
     ocrMsg("Không nhận chữ được. Lần đầu cần có mạng để tải bộ nhận chữ. Chi tiết: " + (err.message || err));
@@ -751,8 +751,17 @@ async function saveDocx() {
   const blob = await Packer.toBlob(new Document({ sections: [{ children }] }));
   await saveFile(blob, "van-ban-" + stamp() + ".docx", blob.type);
 }
-$("btn-ocr").addEventListener("click", () => { ocrMsg(""); renderOcrResults(); show("ocr"); });
-$("ocr-back").addEventListener("click", () => show("home"));
+// auto: undefined = chỉ mở màn hình; "text" = mở rồi tự nhận chữ; "word" = tự nhận chữ rồi tự lưu file Word
+async function openOcr(auto) {
+  ocrMsg(""); renderOcrResults(); show("ocr");
+  if (!auto) return;
+  await runOcr();
+  if (auto === "word" && state.pages.some((p) => p.text)) { busy(true); await tick(); try { await saveDocx(); } finally { busy(false); } }
+}
+$("btn-ocr").addEventListener("click", () => openOcr());
+// Bấm "Xong" trên camera: tuỳ mục đích đã chọn (Quét / Trích xuất văn bản / Thành Word)
+nav.cameraDone = (purpose) => { if (purpose === "text" || purpose === "word") openOcr(purpose); else nav.toDoc(); };
+// Nút quay lại của màn nhận chữ do home.js xử lý (về màn tài liệu)
 $("ocr-langs").addEventListener("click", (e) => {
   if (!e.target.dataset.l) return; ocr.lang = e.target.dataset.l;
   document.querySelectorAll("#ocr-langs button").forEach((b) => b.classList.toggle("on", b === e.target));
