@@ -18,8 +18,22 @@ const state = {
   rot: 0, editIndex: -1,
 };
 
+/* ---------- Điểm nối giữa các phần của app (camera.js, home.js dùng) ---------- */
+// nav: các nơi app có thể quay về sau khi xong một bước. camera.js ghi đè camActive/toCamera, home.js ghi đè toDoc.
+const nav = {
+  camActive: () => false,                       // camera đang mở (phiên chụp còn dở)?
+  toCamera: () => {},                           // quay lại màn hình camera
+  toDoc: () => { show("home"); renderPages(); },// về màn hình tài liệu đang làm việc
+  cameraDone: (purpose) => nav.toDoc(),         // bấm "Xong" trên camera (purpose: "scan" | "text" | "word")
+};
+function afterEdit() { if (nav.camActive()) nav.toCamera(); else nav.toDoc(); }
+// Thêm một trang vào tài liệu hiện tại (state.pages). Mọi nơi thêm trang phải gọi hàm này.
+function addPage(page) { state.pages.push(page); renderPages(); }
+// Sự kiện "pageschanged" bắn ra mỗi khi danh sách trang thay đổi (thêm, xoá, đổi chỗ, xoay, sửa), để lưu vào máy.
+
 /* ---------- Tiện ích giao diện ---------- */
 function show(name) {
+  if (nav.onShow) nav.onShow(name);               // camera.js dùng để tắt camera khi rời màn hình camera
   document.querySelectorAll(".screen").forEach((s) => s.classList.remove("active"));
   $("screen-" + name).classList.add("active");
 }
@@ -180,9 +194,11 @@ function lowThreshold3(gray) {
   return t1;
 }
 
-function detectCorners(canvas) {
+/* opts.live = true: dùng cho camera trực tiếp (không chạy GrabCut cho nhẹ, dò trên ảnh nhỏ opts.maxSide).
+   Kết quả có thêm `reliable`: true khi khung qua được kiểm tra biên (không phải đoán mò hay khung dự phòng). */
+function detectCorners(canvas, opts = {}) {
   const W = canvas.width, H = canvas.height;
-  const k = 700 / Math.max(W, H);                 // dò trên ảnh nhỏ cho nhanh
+  const k = (opts.maxSide || 700) / Math.max(W, H);   // dò trên ảnh nhỏ cho nhanh
   const small = document.createElement("canvas");
   small.width = Math.round(W * k); small.height = Math.round(H * k);
   small.getContext("2d").drawImage(canvas, 0, 0, small.width, small.height);
@@ -245,22 +261,24 @@ function detectCorners(canvas) {
   const good = cands.filter(trustworthy).sort((a, b) => b.area - a.area);
   src.delete(); gray.delete(); blur.delete(); kernel.delete();
 
-  let ordered = null;
-  if (good.length) ordered = orderCorners(good[0].map((p) => ({ x: p.x / k, y: p.y / k })));
-  else {                                           // cả ba cách đều không đáng tin: dùng GrabCut (tách theo màu)
+  let ordered = null, reliable = false;
+  if (good.length) { ordered = orderCorners(good[0].map((p) => ({ x: p.x / k, y: p.y / k }))); reliable = true; }
+  else if (opts.live) {
+    // camera trực tiếp: không đoán, báo chưa thấy giấy
+  } else {                                           // cả ba cách đều không đáng tin: dùng GrabCut (tách theo màu)
     const gq = grabCutQuad(canvas);
     if (gq) ordered = orderCorners(gq);
     else if (cands.length) ordered = orderCorners(cands.sort((a, b) => b.area - a.area)[0].map((p) => ({ x: p.x / k, y: p.y / k })));
   }
 
-  if (ordered) return { corners: ordered.map(clampPt), found: true };
+  if (ordered) return { corners: ordered.map(clampPt), found: true, reliable };
   const m = 0.05; // không nhận ra: đặt khung lùi vào 5% để người dùng tự kéo
   return {
     corners: [
       { x: W * m, y: H * m }, { x: W * (1 - m), y: H * m },
       { x: W * (1 - m), y: H * (1 - m) }, { x: W * m, y: H * (1 - m) },
     ],
-    found: false,
+    found: false, reliable: false,
   };
   function clampPt(p) { return { x: Math.min(W, Math.max(0, p.x)), y: Math.min(H, Math.max(0, p.y)) }; }
 }
@@ -454,6 +472,7 @@ function renderPages() {
   });
   $("empty").hidden = n > 0;
   $("btn-pdf").disabled = n === 0; $("btn-ocr").disabled = n === 0;
+  document.dispatchEvent(new Event("pageschanged"));
 }
 function swapPages(a, b) {
   [state.pages[a], state.pages[b]] = [state.pages[b], state.pages[a]]; renderPages();
@@ -508,13 +527,13 @@ async function runQueue(files, mode) {
 }
 async function nextInQueue() {
   const item = state.queue.shift();
-  if (!item) { show("home"); renderPages(); return; }
+  if (!item) { afterEdit(); return; }
   try {
     const canvas = await loadImage(item.f);
     if (item.mode === "manual") { state.editIndex = -1; await startEdit(canvas); return; }
     busy(true, `Đang xử lý ảnh còn lại: ${state.queue.length + 1}`); await tick();
     const corners = item.mode === "quick" ? detectCorners(canvas).corners : fullCorners(canvas);
-    state.pages.push(await makePage(canvas, corners, item.mode === "quick" ? state.filter : "original", 0));
+    addPage(await makePage(canvas, corners, item.mode === "quick" ? state.filter : "original", 0));
     busy(false); nextInQueue();
   } catch (e) { busy(false); alert("Không đọc được một ảnh, đã bỏ qua."); nextInQueue(); }
 }
@@ -532,7 +551,7 @@ $("in-raw").addEventListener("change", onFiles("raw"));
 $("quick").checked = localStorage.getItem("quick") === "1";
 $("quick").addEventListener("change", () => localStorage.setItem("quick", $("quick").checked ? "1" : "0"));
 $("btn-pdf").addEventListener("click", exportPdf);
-$("edit-back").addEventListener("click", () => { state.queue = []; show("home"); });
+$("edit-back").addEventListener("click", () => { state.queue = []; state.editIndex = -1; afterEdit(); });
 $("edit-auto").addEventListener("click", async () => {
   busy(true); await tick();
   try { const r = detectCorners(state.src); state.corners = r.corners; drawEditor(); } finally { busy(false); }
@@ -554,7 +573,7 @@ $("filter-done").addEventListener("click", async () => {
       orig: await toBlob(state.src, 0.92), corners: state.corners.map((p) => ({ ...p })), filter: state.filter, rot: state.rot,
       blob: await toBlob(state.result, 0.88), thumb: makeThumb(state.result),
     };
-    if (state.editIndex >= 0) state.pages[state.editIndex] = page; else state.pages.push(page);
+    if (state.editIndex >= 0) { state.pages[state.editIndex] = page; renderPages(); } else addPage(page);
     state.editIndex = -1;
   } finally { busy(false); }
   nextInQueue();
