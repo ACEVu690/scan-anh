@@ -2,7 +2,7 @@
 // Khi sửa app, đổi số VERSION để điện thoại tải bản mới.
 const VERSION = "scan-anh-v11";
 const FILES = [
-  "./", "index.html", "style.css", "app.js", "camera.js", "camera.css", "home.js", "home.css", "manifest.webmanifest",
+  "./", "index.html", "style.css", "app.js", "camera.js", "camera.css", "home.js", "home.css", "pdfexport.js", "pdfexport.css", "loupe.css", "ocrview.css", "manifest.webmanifest",
   "lib/opencv.js", "lib/jspdf.umd.min.js", "lib/pdf-lib.min.js", "lib/docx.iife.min.js",
   "lib/tess/tesseract.min.js", "lib/tess/worker.min.js",
   "lib/tess/lang/vie.traineddata.gz", "lib/tess/lang/jpn.traineddata.gz",
