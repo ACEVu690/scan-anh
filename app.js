@@ -89,6 +89,77 @@ function bestQuad(binary, minArea) {
   return found;
 }
 
+/* Từ đa giác bất kỳ (>4 điểm) dựng lại 4 cạnh giấy: chọn cạnh dài nhất của mỗi phía rồi tìm giao điểm */
+function quadFromPolygon(pts) {
+  if (pts.length === 4) return orderCorners(pts);
+  const mat = cv.matFromArray(pts.length, 1, cv.CV_32SC2, pts.flatMap((p) => [Math.round(p.x), Math.round(p.y)]));
+  const rect = cv.minAreaRect(mat); mat.delete();
+  const th = (rect.angle * Math.PI) / 180, u = { x: Math.cos(th), y: Math.sin(th) }, v = { x: -u.y, y: u.x };
+  const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length, cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
+  const g = { hTop: null, hBot: null, vLeft: null, vRight: null };
+  const best = (cur, e) => (!cur || e.len > cur.len ? e : cur);
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = pts[(i + 1) % pts.length];
+    const dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy); if (!len) continue;
+    const cu = Math.abs((dx * u.x + dy * u.y) / len), cv_ = Math.abs((dx * v.x + dy * v.y) / len);
+    const mx = (p.x + q.x) / 2 - cx, my = (p.y + q.y) / 2 - cy;
+    const e = { p, q, len };
+    if (cu > 0.93) { if (mx * v.x + my * v.y < 0) g.hTop = best(g.hTop, e); else g.hBot = best(g.hBot, e); }
+    else if (cv_ > 0.93) { if (mx * u.x + my * u.y < 0) g.vLeft = best(g.vLeft, e); else g.vRight = best(g.vRight, e); }
+  }
+  const inter = (a, b) => { // giao điểm của hai đường thẳng đi qua cạnh a và cạnh b
+    const x1 = a.p.x, y1 = a.p.y, x2 = a.q.x, y2 = a.q.y, x3 = b.p.x, y3 = b.p.y, x4 = b.q.x, y4 = b.q.y;
+    const d = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4); if (Math.abs(d) < 1e-6) return null;
+    const t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / d;
+    return { x: x1 + t * (x2 - x1), y: y1 + t * (y2 - y1) };
+  };
+  if (g.hTop && g.hBot && g.vLeft && g.vRight) {
+    const c = [inter(g.hTop, g.vLeft), inter(g.hTop, g.vRight), inter(g.hBot, g.vRight), inter(g.hBot, g.vLeft)];
+    if (c.every(Boolean)) return orderCorners(c);
+  }
+  return orderCorners(cv.RotatedRect.points(rect).map((p) => ({ x: p.x, y: p.y })));
+}
+
+/* Cách 3: GrabCut (tách vật thể khỏi nền theo màu). Dùng khi hai cách đầu ra khung ôm cả ảnh,
+   ví dụ giấy trắng đặt trên nền sáng màu. Giả định tờ giấy nằm giữa khung hình. */
+function grabCutQuad(canvas) {
+  const k = 400 / Math.max(canvas.width, canvas.height);
+  const small = document.createElement("canvas");
+  small.width = Math.round(canvas.width * k); small.height = Math.round(canvas.height * k);
+  small.getContext("2d").drawImage(canvas, 0, 0, small.width, small.height);
+  const W = small.width, H = small.height, m = 0.04;
+  const src = cv.imread(small), rgb = new cv.Mat();
+  cv.cvtColor(src, rgb, cv.COLOR_RGBA2RGB);
+  const mask = new cv.Mat(H, W, cv.CV_8U, new cv.Scalar(cv.GC_BGD)), bg = new cv.Mat(), fg = new cv.Mat();
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let v = cv.GC_BGD;                                           // viền ngoài: chắc chắn là nền
+    if (x >= W * m && x < W * (1 - m) && y >= H * m && y < H * (1 - m)) v = cv.GC_PR_FGD;
+    if (x >= W * 0.3 && x < W * 0.7 && y >= H * 0.3 && y < H * 0.7) v = cv.GC_FGD; // giữa: chắc chắn là giấy
+    mask.data[y * W + x] = v;
+  }
+  let quad = null;
+  try {
+    cv.grabCut(rgb, mask, new cv.Rect(0, 0, W, H), bg, fg, 4, cv.GC_INIT_WITH_MASK);
+    const out = new cv.Mat(H, W, cv.CV_8U);
+    for (let i = 0; i < mask.data.length; i++) out.data[i] = mask.data[i] === 1 || mask.data[i] === 3 ? 255 : 0;
+    const contours = new cv.MatVector(), hier = new cv.Mat();
+    cv.findContours(out, contours, hier, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+    let big = null, area = 0;
+    for (let i = 0; i < contours.size(); i++) { const a = cv.contourArea(contours.get(i)); if (a > area) { area = a; big = contours.get(i); } }
+    if (big && area > W * H * 0.25) {
+      const hull = new cv.Mat(), ap = new cv.Mat();
+      cv.convexHull(big, hull);
+      cv.approxPolyDP(hull, ap, 0.02 * cv.arcLength(hull, true), true);
+      const pts = [];
+      for (let i = 0; i < ap.rows; i++) pts.push({ x: ap.data32S[i * 2], y: ap.data32S[i * 2 + 1] });
+      if (pts.length >= 4) quad = quadFromPolygon(pts).map((p) => ({ x: p.x / k, y: p.y / k }));
+      hull.delete(); ap.delete();
+    }
+    out.delete(); contours.delete(); hier.delete();
+  } finally { src.delete(); rgb.delete(); mask.delete(); bg.delete(); fg.delete(); }
+  return quad;
+}
+
 function detectCorners(canvas) {
   const W = canvas.width, H = canvas.height;
   const k = 700 / Math.max(W, H);                 // dò trên ảnh nhỏ cho nhanh
@@ -118,10 +189,16 @@ function detectCorners(canvas) {
   }
   src.delete(); gray.delete(); blur.delete(); edges.delete(); kernel.delete();
 
-  if (quad) {
-    const ordered = orderCorners(quad.map((p) => ({ x: p.x / k, y: p.y / k })));
-    return { corners: ordered.map(clampPt), found: true };
+  let ordered = quad ? orderCorners(quad.map((p) => ({ x: p.x / k, y: p.y / k }))) : null;
+  // Khung nghi ngờ: thiếu, hoặc có từ 3 góc trở lên sát mép ảnh (thường là ôm cả nền)
+  const near = (p) => p.x < W * 0.025 || p.x > W * 0.975 || p.y < H * 0.025 || p.y > H * 0.975;
+  const suspicious = !ordered || ordered.filter(near).length >= 3;
+  if (suspicious) {
+    const gq = grabCutQuad(canvas);
+    if (gq) ordered = orderCorners(gq);
   }
+
+  if (ordered) return { corners: ordered.map(clampPt), found: true };
   const m = 0.05; // không nhận ra: đặt khung lùi vào 5% để người dùng tự kéo
   return {
     corners: [
