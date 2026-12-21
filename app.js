@@ -65,33 +65,38 @@ function bestQuad(binary, minArea) {
     list.push({ c, area: cv.contourArea(c) });
   }
   list.sort((a, b) => b.area - a.area);
-  let found = null;
+  let found = null, foundArea = 0;
   for (const { c, area } of list.slice(0, 6)) {
     if (area < minArea) break;
     const hull = new cv.Mat();
+    foundArea = area;
     cv.convexHull(c, hull);
     const approx = new cv.Mat();
     cv.approxPolyDP(hull, approx, 0.02 * cv.arcLength(hull, true), true);
-    if (approx.rows === 4) {
-      const pts = [];
-      for (let i = 0; i < 4; i++) pts.push({ x: approx.data32S[i * 2], y: approx.data32S[i * 2 + 1] });
-      found = pts;
-    } else if (!found && area > minArea * 1.5) {
-      // không ra đúng 4 điểm: lấy hình chữ nhật xoay nhỏ nhất bao quanh
-      const r = cv.minAreaRect(hull);
-      found = cv.RotatedRect.points(r).map((p) => ({ x: p.x, y: p.y }));
-    }
+    const pts = [];
+    for (let i = 0; i < approx.rows; i++) pts.push({ x: approx.data32S[i * 2], y: approx.data32S[i * 2 + 1] });
+    found = quadFromPolygon(pts);
     hull.delete(); approx.delete();
     if (found) break;
   }
   for (const { c } of list) c.delete();
   contours.delete(); hier.delete();
+  if (found) found.area = foundArea;
   return found;
 }
 
 /* Từ đa giác bất kỳ (>4 điểm) dựng lại 4 cạnh giấy: chọn cạnh dài nhất của mỗi phía rồi tìm giao điểm */
 function quadFromPolygon(pts) {
-  if (pts.length === 4) return orderCorners(pts);
+  if (pts.length === 4) { // 4 điểm: nhận luôn nếu 4 góc gần vuông (giấy chụp xiên vẫn nằm trong 65-115 độ)
+    const o = orderCorners(pts);
+    const ok = o.every((p, i) => {
+      const a = o[(i + 3) % 4], b = o[(i + 1) % 4];
+      const v1 = { x: a.x - p.x, y: a.y - p.y }, v2 = { x: b.x - p.x, y: b.y - p.y };
+      const ang = (Math.acos((v1.x * v2.x + v1.y * v2.y) / (Math.hypot(v1.x, v1.y) * Math.hypot(v2.x, v2.y) || 1)) * 180) / Math.PI;
+      return ang > 65 && ang < 115;
+    });
+    if (ok) return o;
+  }
   const mat = cv.matFromArray(pts.length, 1, cv.CV_32SC2, pts.flatMap((p) => [Math.round(p.x), Math.round(p.y)]));
   const rect = cv.minAreaRect(mat); mat.delete();
   const th = (rect.angle * Math.PI) / 180, u = { x: Math.cos(th), y: Math.sin(th) }, v = { x: -u.y, y: u.x };
@@ -160,6 +165,21 @@ function grabCutQuad(canvas) {
   return quad;
 }
 
+/* Ngưỡng Otsu 3 lớp: chia độ sáng thành tối / trung bình / sáng, trả về ngưỡng thấp (tách nền khỏi giấy cả khi giấy bị bóng đổ) */
+function lowThreshold3(gray) {
+  const hist = new Array(256).fill(0), d = gray.data, n = d.length;
+  for (let i = 0; i < n; i++) hist[d[i]]++;
+  const P = [0], S = [0];
+  for (let i = 0; i < 256; i++) { P.push(P[i] + hist[i]); S.push(S[i] + hist[i] * i); }
+  const cls = (a, b) => { const w = P[b] - P[a]; return w ? (S[b] - S[a]) ** 2 / w : 0; }; // [a,b)
+  let best = -1, t1 = 100;
+  for (let a = 1; a < 255; a++) for (let b = a + 1; b < 256; b++) {
+    const v = cls(0, a) + cls(a, b) + cls(b, 256);
+    if (v > best) { best = v; t1 = a; }
+  }
+  return t1;
+}
+
 function detectCorners(canvas) {
   const W = canvas.width, H = canvas.height;
   const k = 700 / Math.max(W, H);                 // dò trên ảnh nhỏ cho nhanh
@@ -171,31 +191,66 @@ function detectCorners(canvas) {
   cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
   cv.GaussianBlur(gray, blur, new cv.Size(5, 5), 0);
   const minArea = small.width * small.height * 0.2;
-  let quad = null;
+  const kernel = cv.Mat.ones(3, 3, cv.CV_8U);
+  const cands = [];
 
-  // Cách 1: tìm đường viền (Canny)
-  const edges = new cv.Mat(), kernel = cv.Mat.ones(3, 3, cv.CV_8U);
-  cv.Canny(blur, edges, 50, 150);
+  // Cách 1: tìm đường viền (Canny). Đệm viền đen quanh ảnh để tờ giấy bị cắt ở mép ảnh vẫn ra hình khép kín.
+  const pad = 8, padded = new cv.Mat(), edges = new cv.Mat();
+  cv.copyMakeBorder(blur, padded, pad, pad, pad, pad, cv.BORDER_CONSTANT, new cv.Scalar(0));
+  cv.Canny(padded, edges, 50, 150);
   cv.dilate(edges, edges, kernel, new cv.Point(-1, -1), 2);
-  quad = bestQuad(edges, minArea);
+  const cannyQ = bestQuad(edges, minArea);
+  if (cannyQ) { cannyQ.forEach((p) => { p.x -= pad; p.y -= pad; }); cands.push(cannyQ); }
+  padded.delete(); edges.delete();
 
-  // Cách 2: tách giấy sáng khỏi nền tối (Otsu)
-  if (!quad) {
-    const th = new cv.Mat();
-    cv.threshold(blur, th, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU);
-    cv.morphologyEx(th, th, cv.MORPH_CLOSE, kernel);
-    quad = bestQuad(th, minArea);
-    th.delete();
-  }
-  src.delete(); gray.delete(); blur.delete(); edges.delete(); kernel.delete();
+  // Cách 2 và 3: tách vùng sáng (giấy) khỏi nền tối bằng ngưỡng Otsu 2 lớp và 3 lớp.
+  // Chỉ lấy đường bao ngoài nên bảng, hình in trên giấy không làm đứt vùng giấy.
+  const otsu = new cv.Mat(), low = new cv.Mat();
+  cv.threshold(blur, otsu, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU);
+  cv.morphologyEx(otsu, otsu, cv.MORPH_CLOSE, kernel);
+  const q2 = bestQuad(otsu, minArea); if (q2) cands.push(q2);
+  cv.threshold(blur, low, lowThreshold3(blur), 255, cv.THRESH_BINARY);
+  cv.morphologyEx(low, low, cv.MORPH_CLOSE, kernel);
+  const q3 = bestQuad(low, minArea); if (q3) cands.push(q3);
+  otsu.delete(); low.delete();
 
-  let ordered = quad ? orderCorners(quad.map((p) => ({ x: p.x / k, y: p.y / k }))) : null;
-  // Khung nghi ngờ: thiếu, hoặc có từ 3 góc trở lên sát mép ảnh (thường là ôm cả nền)
-  const near = (p) => p.x < W * 0.025 || p.x > W * 0.975 || p.y < H * 0.025 || p.y > H * 0.975;
-  const suspicious = !ordered || ordered.filter(near).length >= 3;
-  if (suspicious) {
+  // Một khung "đáng tin" khi: không có từ 3 góc sát mép ảnh, và ở ít nhất 3 trong 4 cạnh, dải ngay bên ngoài cạnh tối hơn hẳn bên trong.
+  // Dải ngoài sáng gần bằng bên trong nghĩa là cạnh đó không nằm trên biên giấy (cắt ngang giấy, hoặc ôm cả nền).
+  // Cạnh nằm sát mép ảnh (giấy tràn ra ngoài khung hình) thì bỏ qua, không tính.
+  const near = (p) => p.x < small.width * 0.025 || p.x > small.width * 0.975 || p.y < small.height * 0.025 || p.y > small.height * 0.975;
+  const trustworthy = (q) => {
+    const o = orderCorners(q);
+    if (o.filter(near).length >= 3) return false;
+    const cx = o.reduce((a, p) => a + p.x, 0) / 4, cy = o.reduce((a, p) => a + p.y, 0) / 4;
+    const inside = cv.Mat.zeros(gray.rows, gray.cols, cv.CV_8U);
+    const polyOf = (pts) => cv.matFromArray(4, 1, cv.CV_32SC2, pts.flatMap((p) => [Math.round(p.x), Math.round(p.y)]));
+    const fill = (pts, m) => { const pm = polyOf(pts), pv = new cv.MatVector(); pv.push_back(pm); cv.fillPoly(m, pv, new cv.Scalar(255)); pm.delete(); pv.delete(); };
+    fill(o, inside);
+    const mIn = cv.mean(gray, inside)[0];
+    const r = Math.max(6, Math.round(Math.max(gray.cols, gray.rows) * 0.03));
+    let fail = 0;
+    for (let i = 0; i < 4; i++) {
+      const p = o[i], n = o[(i + 1) % 4], len = Math.hypot(n.x - p.x, n.y - p.y) || 1;
+      let nx = -(n.y - p.y) / len, ny = (n.x - p.x) / len;
+      if (nx * ((p.x + n.x) / 2 - cx) + ny * ((p.y + n.y) / 2 - cy) < 0) { nx = -nx; ny = -ny; } // pháp tuyến hướng ra ngoài
+      const band = cv.Mat.zeros(gray.rows, gray.cols, cv.CV_8U);
+      fill([{ x: p.x + nx * 2, y: p.y + ny * 2 }, { x: n.x + nx * 2, y: n.y + ny * 2 }, { x: n.x + nx * r, y: n.y + ny * r }, { x: p.x + nx * r, y: p.y + ny * r }], band);
+      const cover = cv.countNonZero(band) / (len * (r - 2));
+      if (cover > 0.3 && cv.mean(gray, band)[0] > mIn * 0.75) fail++;
+      band.delete();
+    }
+    inside.delete();
+    return fail < 2;
+  };
+  const good = cands.filter(trustworthy).sort((a, b) => b.area - a.area);
+  src.delete(); gray.delete(); blur.delete(); kernel.delete();
+
+  let ordered = null;
+  if (good.length) ordered = orderCorners(good[0].map((p) => ({ x: p.x / k, y: p.y / k })));
+  else {                                           // cả ba cách đều không đáng tin: dùng GrabCut (tách theo màu)
     const gq = grabCutQuad(canvas);
     if (gq) ordered = orderCorners(gq);
+    else if (cands.length) ordered = orderCorners(cands.sort((a, b) => b.area - a.area)[0].map((p) => ({ x: p.x / k, y: p.y / k })));
   }
 
   if (ordered) return { corners: ordered.map(clampPt), found: true };
