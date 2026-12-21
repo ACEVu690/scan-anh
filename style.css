@@ -46,3 +46,8 @@ footer{display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bo
 #tool-range{width:100%;padding:12px;border-radius:8px;border:1px solid #4b5563;background:#111827;color:#fff;font-size:16px}
 .msg{min-height:1.4em;color:#fca5a5;font-size:14px}
 .msg.ok{color:#86efac}
+footer .btn{font-size:14px;padding:12px 4px}
+.ocr-page{margin:10px 0}
+.ocr-page label{display:block;font-size:13px;color:#9ca3af;margin-bottom:4px}
+.ocr-page textarea{width:100%;min-height:140px;padding:10px;border-radius:8px;border:1px solid #4b5563;background:#111827;color:#fff;font:15px/1.5 system-ui,sans-serif}
+.opt{display:flex;gap:6px;align-items:center;font-size:14px;margin:10px 0}

@@ -321,7 +321,7 @@ function renderPages() {
     box.appendChild(d);
   });
   $("empty").hidden = n > 0;
-  $("btn-pdf").disabled = n === 0;
+  $("btn-pdf").disabled = n === 0; $("btn-ocr").disabled = n === 0;
 }
 function swapPages(a, b) {
   [state.pages[a], state.pages[b]] = [state.pages[b], state.pages[a]]; renderPages();
@@ -339,8 +339,8 @@ async function editPage(i) {
 
 /* ---------- Xuất PDF ---------- */
 const stamp = () => new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
-async function saveFile(blob, name) { // trên điện thoại mở bảng chia sẻ, trên máy tính thì tải về
-  const file = new File([blob], name, { type: "application/pdf" });
+async function saveFile(blob, name, type = "application/pdf") { // trên điện thoại mở bảng chia sẻ, trên máy tính thì tải về
+  const file = new File([blob], name, { type });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === "AbortError") return; }
   }
@@ -527,8 +527,94 @@ $("tool-tabs").addEventListener("click", (e) => { if (e.target.dataset.t) setToo
 $("in-pdf").addEventListener("change", onPdfPicked);
 $("tool-go").addEventListener("click", runTool);
 
+/* ---------- OCR (Tesseract.js) và xuất Word (docx) ---------- */
+const ocr = { lang: "vie+eng", ran: null };
+function ocrMsg(t, ok) { const m = $("ocr-msg"); m.textContent = t || ""; m.classList.toggle("ok", !!ok); }
+function cleanText(text, lang) {
+  let t = text.replace(/\r/g, "").replace(/[ \t]+\n/g, "\n").trim();
+  if (lang.startsWith("jpn")) // tiếng Nhật không dùng dấu cách giữa các chữ, Tesseract hay chèn thừa
+    t = t.replace(/(?<=[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]) +(?=[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef])/g, "");
+  return t;
+}
+function renderOcrResults() {
+  const box = $("ocr-results"); box.innerHTML = "";
+  state.pages.forEach((p, i) => {
+    const d = document.createElement("div"); d.className = "ocr-page";
+    d.innerHTML = `<label>Trang ${i + 1}</label><textarea spellcheck="false"></textarea>`;
+    const ta = d.querySelector("textarea"); ta.value = p.text || "";
+    ta.addEventListener("input", () => { p.text = ta.value; });
+    box.appendChild(d);
+  });
+  const any = state.pages.some((p) => p.text);
+  $("ocr-actions").hidden = !any;
+  if (any && !box.querySelector(".opt")) {
+    const o = document.createElement("label"); o.className = "opt";
+    o.innerHTML = '<input type="checkbox" id="keep-lines" checked> Giữ nguyên ngắt dòng khi lưu Word (bỏ tích để nối thành đoạn văn)';
+    box.prepend(o);
+  }
+}
+async function runOcr() {
+  if (!state.pages.length) return;
+  ocrMsg(""); $("ocr-start").disabled = true; busy(true, "Đang chuẩn bị bộ nhận chữ…");
+  let worker;
+  try {
+    const base = new URL("lib/tess/", location.href).href;
+    const lang = ocr.lang, total = state.pages.length;
+    let cur = 0;
+    worker = await Tesseract.createWorker(lang, 1, {
+      workerPath: base + "worker.min.js", corePath: base, langPath: base + "lang", workerBlobURL: false, cacheMethod: "none",
+      logger: (m) => {
+        const pct = Math.round((m.progress || 0) * 100);
+        if (m.status === "recognizing text") busy(true, `Đang nhận chữ trang ${cur}/${total}… ${pct}%`);
+        else if (/loading|initializ/.test(m.status)) busy(true, "Đang chuẩn bị bộ nhận chữ…");
+      },
+    });
+    for (const p of state.pages) {
+      cur++; busy(true, `Đang nhận chữ trang ${cur}/${total}…`);
+      const r = await worker.recognize(p.blob);
+      p.text = cleanText(r.data.text, lang);
+    }
+    ocr.ran = lang;
+    ocrMsg("Xong. Bạn có thể sửa chữ ngay trong ô bên dưới.", true);
+  } catch (err) {
+    ocrMsg("Không nhận chữ được. Lần đầu cần có mạng để tải bộ nhận chữ. Chi tiết: " + (err.message || err));
+  } finally {
+    if (worker) await worker.terminate();
+    busy(false); $("ocr-start").disabled = false; renderOcrResults();
+  }
+}
+const allText = () => state.pages.map((p, i) => (p.text || "").trim()).filter(Boolean).join("\n\n");
+async function saveDocx() {
+  const keep = $("keep-lines") && $("keep-lines").checked, ja = ocr.lang.startsWith("jpn");
+  const { Document, Packer, Paragraph, TextRun, PageBreak } = docx;
+  const children = [];
+  state.pages.forEach((p, i) => {
+    const text = (p.text || "").trim(); if (!text) return;
+    if (children.length) children.push(new Paragraph({ children: [new PageBreak()] }));
+    for (const para of text.split(/\n\s*\n/)) {
+      const lines = para.split("\n").map((l) => l.trim()).filter(Boolean);
+      if (keep) children.push(new Paragraph({ children: lines.map((l, k) => new TextRun({ text: l, break: k ? 1 : 0 })), spacing: { after: 160 } }));
+      else children.push(new Paragraph({ children: [new TextRun(lines.join(ja ? "" : " "))], spacing: { after: 160 } }));
+    }
+  });
+  const blob = await Packer.toBlob(new Document({ sections: [{ children }] }));
+  await saveFile(blob, "van-ban-" + stamp() + ".docx", blob.type);
+}
+$("btn-ocr").addEventListener("click", () => { ocrMsg(""); renderOcrResults(); show("ocr"); });
+$("ocr-back").addEventListener("click", () => show("home"));
+$("ocr-langs").addEventListener("click", (e) => {
+  if (!e.target.dataset.l) return; ocr.lang = e.target.dataset.l;
+  document.querySelectorAll("#ocr-langs button").forEach((b) => b.classList.toggle("on", b === e.target));
+});
+$("ocr-start").addEventListener("click", runOcr);
+$("ocr-copy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(allText()); ocrMsg("Đã sao chép.", true); } catch (e) { ocrMsg("Máy không cho sao chép tự động, hãy bôi đen chữ và sao chép tay."); }
+});
+$("ocr-txt").addEventListener("click", () => saveFile(new Blob([allText()], { type: "text/plain" }), "van-ban-" + stamp() + ".txt", "text/plain"));
+$("ocr-docx").addEventListener("click", async () => { busy(true); await tick(); try { await saveDocx(); } finally { busy(false); } });
+
 /* ---------- Khởi động ---------- */
 renderPages();
 waitForCv();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
-window.ScanCore = { tools, parseRange, detectCorners, warp, applyFilter, render, state }; // dùng khi kiểm thử
+window.ScanCore = { ocr, tools, parseRange, detectCorners, warp, applyFilter, render, state }; // dùng khi kiểm thử

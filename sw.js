@@ -1,9 +1,11 @@
 // Service worker: lưu sẵn các file của app để dùng khi không có mạng.
 // Khi sửa app, đổi số VERSION để điện thoại tải bản mới.
-const VERSION = "scan-anh-v3";
+const VERSION = "scan-anh-v4";
 const FILES = [
   "./", "index.html", "style.css", "app.js", "manifest.webmanifest",
-  "lib/opencv.js", "lib/jspdf.umd.min.js", "lib/pdf-lib.min.js",
+  "lib/opencv.js", "lib/jspdf.umd.min.js", "lib/pdf-lib.min.js", "lib/docx.iife.min.js",
+  "lib/tess/tesseract.min.js", "lib/tess/worker.min.js",
+  "lib/tess/lang/eng.traineddata.gz", "lib/tess/lang/vie.traineddata.gz",
   "icons/icon-192.png", "icons/icon-512.png",
 ];
 self.addEventListener("install", (e) => {
@@ -17,5 +19,12 @@ self.addEventListener("activate", (e) => {
 });
 self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET") return;
-  e.respondWith(caches.match(e.request).then((hit) => hit || fetch(e.request)));
+  // Có trong bộ nhớ thì dùng luôn. Chưa có (ví dụ lõi OCR, dữ liệu tiếng Nhật) thì tải rồi lưu lại cho lần sau.
+  e.respondWith(caches.match(e.request).then((hit) => hit || fetch(e.request).then((res) => {
+    if (res.ok && new URL(e.request.url).origin === location.origin) {
+      const copy = res.clone();
+      caches.open(VERSION).then((c) => c.put(e.request, copy));
+    }
+    return res;
+  })));
 });
