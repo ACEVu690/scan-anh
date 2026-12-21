@@ -197,6 +197,13 @@ function lowThreshold3(gray) {
 /* opts.live = true: dùng cho camera trực tiếp (không chạy GrabCut cho nhẹ, dò trên ảnh nhỏ opts.maxSide).
    Kết quả có thêm `reliable`: true khi khung qua được kiểm tra biên (không phải đoán mò hay khung dự phòng). */
 function detectCorners(canvas, opts = {}) {
+  try { return detectCornersRaw(canvas, opts); }
+  catch (e) { // OpenCV lỗi: trả khung mặc định để người dùng tự kéo 4 góc, không bị kẹt
+    const W = canvas.width, H = canvas.height, m = 0.05;
+    return { corners: [{ x: W * m, y: H * m }, { x: W * (1 - m), y: H * m }, { x: W * (1 - m), y: H * (1 - m) }, { x: W * m, y: H * (1 - m) }], found: false, reliable: false };
+  }
+}
+function detectCornersRaw(canvas, opts) {
   const W = canvas.width, H = canvas.height;
   const k = (opts.maxSide || 700) / Math.max(W, H);   // dò trên ảnh nhỏ cho nhanh
   const small = document.createElement("canvas");
@@ -501,6 +508,7 @@ async function startEdit(canvas, corners, rot) {
 async function startFilter() {
   busy(true); await tick();
   try { state.warped = warp(state.src, state.corners); showFilter(); show("filter"); }
+  catch (e) { alert("Không cắt được với 4 góc này. Hãy kéo 4 góc thành một hình tứ giác rõ ràng rồi bấm Tiếp."); }
   finally { busy(false); }
 }
 function showFilter() {
@@ -636,13 +644,13 @@ $("filter-rotate").addEventListener("click", async () => {
 $("filter-done").addEventListener("click", async () => {
   busy(true); await tick();
   try {
-    const page = {
-      orig: await toBlob(state.src, 0.92), corners: state.corners.map((p) => ({ ...p })), filter: state.filter, rot: state.rot,
-      blob: await toBlob(state.result, 0.88), thumb: makeThumb(state.result),
-    };
+    const orig = await toBlob(state.src, 0.92), blob = await toBlob(state.result, 0.88);
+    if (!orig || !blob) throw new Error("Không tạo được ảnh trang (có thể hết bộ nhớ).");
+    const page = { orig, corners: state.corners.map((p) => ({ ...p })), filter: state.filter, rot: state.rot, blob, thumb: makeThumb(state.result) };
     if (state.editIndex >= 0) { state.pages[state.editIndex] = page; renderPages(); } else addPage(page);
     state.editIndex = -1;
-  } finally { busy(false); }
+  } catch (e) { busy(false); alert("Lỗi khi lưu trang: " + e.message + "\nHãy thử lại."); return; }
+  finally { busy(false); }
   nextInQueue();
 });
 
@@ -766,7 +774,7 @@ function ocrMsg(t, ok) { const m = $("ocr-msg"); m.textContent = t || ""; m.clas
 function cleanText(text, lang) {
   let t = text.replace(/\r/g, "").replace(/[ \t]+\n/g, "\n").trim();
   if (lang.includes("jpn")) // tiếng Nhật không dùng dấu cách giữa các chữ, Tesseract hay chèn thừa
-    t = t.replace(/(?<=[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]) +(?=[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef])/g, "");
+    t = t.replace(/([\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]) +(?=[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef])/g, "$1");
   return t;
 }
 
@@ -900,7 +908,7 @@ async function runOcr(indexes) {
     ocrMsg("Không nhận chữ được. Lần đầu cần có mạng để tải bộ nhận chữ. Chi tiết: " + (err.message || err));
   } finally {
     ocr.progress = null;
-    if (worker) await worker.terminate();
+    if (worker) { try { await worker.terminate(); } catch (e) {} }
     if (all) busy(false);
     ocrLock(false); renderOcrResults();
   }
@@ -938,13 +946,13 @@ async function rotateAndRedo(i) {
     ocrMsg("Không nhận chữ được. Chi tiết: " + (err.message || err));
   } finally {
     ocr.progress = null;
-    if (worker) await worker.terminate();
+    if (worker) { try { await worker.terminate(); } catch (e) {} }
     ocrLock(false); renderOcrResults();
   }
 }
 const allText = () => state.pages.map((p, i) => (p.text || "").trim()).filter(Boolean).join("\n\n");
 async function saveDocx() {
-  const keep = $("keep-lines") && $("keep-lines").checked, ja = ocr.lang.startsWith("jpn");
+  const keep = $("keep-lines") && $("keep-lines").checked, ja = ocr.lang.includes("jpn");
   const { Document, Packer, Paragraph, TextRun, PageBreak } = docx;
   const children = [];
   state.pages.forEach((p, i) => {

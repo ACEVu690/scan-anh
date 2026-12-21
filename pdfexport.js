@@ -107,7 +107,7 @@ async function buildPdf(pages, opts = {}) {
         page.drawPage(emb, { x: L.x, y: L.y, width: L.iw, height: L.ih }); // co giãn khớp vùng ảnh
       } catch (e) { buildPdf.lastFailed.push(cur); }
     }
-  } finally { if (worker) await worker.terminate(); }
+  } finally { if (worker) { try { await worker.terminate(); } catch (e) {} } }
   return new Blob([await out.save()], { type: "application/pdf" });
 }
 

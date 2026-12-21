@@ -2,6 +2,8 @@
 <html lang="vi">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1f2937">
 <link rel="manifest" href="manifest.webmanifest">
@@ -238,7 +240,6 @@
 
 <div id="busy" class="busy" hidden>Đang xử lý…</div>
 
-<script src="lib/jspdf.umd.min.js"></script>
 <script src="lib/pdf-lib.min.js"></script>
 <script src="lib/docx.iife.min.js"></script>
 <script src="lib/tess/tesseract.min.js"></script>
